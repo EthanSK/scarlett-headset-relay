@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scarlett to Headset Relay for Mac</title>
+<meta name="theme-color" content="#f4f2e9">
+<link rel="canonical" href="https://ethansk.github.io/scarlett-headset-relay/">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="studio.css">
+<!-- preview -->
+<meta name="description" content="Listen on your EPOS headset while the Scarlett keeps feeding your recording apps. Try the silent switch and copy Ethan’s setup.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ethansk.github.io/scarlett-headset-relay/">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:title" content="Scarlett to Headset Relay for Mac">
+<meta name="twitter:title" content="Scarlett to Headset Relay for Mac">
+<meta property="og:description" content="Listen on your EPOS headset while the Scarlett keeps feeding your recording apps. Try the silent switch and copy Ethan’s setup.">
+<meta name="twitter:description" content="Listen on your EPOS headset while the Scarlett keeps feeding your recording apps. Try the silent switch and copy Ethan’s setup.">
+<meta property="og:image" content="https://ethansk.github.io/scarlett-headset-relay/social.png">
+<meta name="twitter:image" content="https://ethansk.github.io/scarlett-headset-relay/social.png">
+<meta property="og:image:alt" content="Scarlett to Headset Relay with a stereo headset icon and a green level meter.">
+<meta name="twitter:image:alt" content="Scarlett to Headset Relay with a stereo headset icon and a green level meter.">
+</head>
+<body>
+<header><a class="brand" href="./"><img src="icon.png" width="48" height="48" alt="">Scarlett to Headset Relay</a>
+<nav aria-label="Main"><a href="#setup">Ethan’s setup</a><a href="https://github.com/EthanSK/scarlett-headset-relay">GitHub ↗</a></nav></header>
+<main>
+<section class="intro">
+<div class="lead">
+<p class="label"><span class="red"></span> Mac menu bar app</p>
+<h1>Hear your Scarlett mix on a <em>wireless headset.</em></h1>
+<p>Keep your Mac and recording apps on the Scarlett. Send a copy to your EPOS headset and mute the desk speakers when you want the room quiet.</p>
+<a class="cta" href="#build">Build for Mac <span>↓</span></a>
+</div>
+<figure id="demo" data-route="headset" aria-label="Interactive audio routing example">
+<div class="label demo-label"><span>Try the switch</span><span>Silent demo</span></div>
+<div class="rack">
+<div class="face">
+<div class="plate"><b>Scarlett</b><small>18i8</small></div>
+<div class="screen" aria-hidden="true">
+<div>LOOPBACK 1–2</div><div class="led"><i></i></div><div class="led"><i></i></div>
+</div>
+<div class="dial" aria-hidden="true"><i></i></div>
+</div>
+<div class="switch" role="group" aria-label="Listening mode">
+<button type="button" data-mode="computer" aria-pressed="false">Computer</button>
+<button type="button" data-mode="headset" aria-pressed="true">Headset</button>
+</div>
+</div>
+<svg class="patch" aria-hidden="true" viewBox="0 0 500 78" preserveAspectRatio="none">
+<path class="desk" d="M250 0 V13 Q250 39 224 39 H151 Q125 39 125 65 V78"/>
+<path class="ears" d="M250 0 V13 Q250 39 276 39 H349 Q375 39 375 65 V78"/>
+</svg>
+<div class="ends" aria-hidden="true">
+<div class="desk">
+<div class="pair"><i></i><i></i></div>
+<b>Yamaha HS8</b><small id="speakers">Muted</small>
+</div>
+<div class="ears">
+<svg viewBox="0 0 140 98" class="cans">
+<defs><linearGradient id="band"><stop stop-color="#18191d"/><stop offset=".28" stop-color="#515761"/><stop offset=".62" stop-color="#252930"/><stop offset="1" stop-color="#0d1114"/></linearGradient></defs>
+<path d="M20 63V49a50 43 0 1 1 100 0v14" stroke="#16181a" stroke-width="9" fill="none"/>
+<path d="M21 48Q26 5 70 6T119 48" stroke="url(#band)" stroke-width="12" fill="none" stroke-linecap="round"/>
+<g id="cup" transform="rotate(-12 26 71)"><rect x="11" y="52" rx="10" width="23" height="37" fill="url(#band)"/><rect x="26" y="46" width="15" height="48" rx="7" fill="#1b1e22"/><path stroke="#6d7175" fill="none" d="M18 56Q13 60 14 75"/></g>
+<use href="#cup" transform="translate(140 0) scale(-1 1)"/>
+<path d="M119 70Q117 90 84 90" fill="none" stroke="#14171a" stroke-width="4"/><rect x="74" y="86" width="20" height="8" rx="4" fill="#303137"/>
+</svg>
+<b>EPOS IMPACT 500</b><small id="headset">USB dongle</small>
+</div>
+</div>
+<figcaption aria-live="polite">Headset copies Loopback 1–2 to the EPOS. The speakers are muted.</figcaption>
+</figure>
+</section>
+<section id="setup" class="split">
+<div><p class="label">Ethan’s setup</p><h2>Copy my audio setup</h2><a href="https://ethansk.github.io/ethan-setup/#scarlett">Explore the desk ↗</a></div>
+<div class="story">
+<p>I leave my Mac on the <a href="https://ethansk.github.io/ethan-setup/#scarlett">Scarlett 18i8</a> so my recording setup stays the same when I switch from my Yamaha speakers to my headset.</p>
+<p>Loopback is a second copy of the mix inside the Scarlett. The relay sends it to my EPOS IMPACT 500 through the BTD 900c USB dongle. I can also use direct Bluetooth.</p>
+<p>My <a href="https://ethansk.github.io/ethan-setup/#microphone">ModMic stays on the headset boom</a> and handles speech either way. I use <a href="https://ethansk.github.io/hello-chat/">H Chat</a> to switch. You can use the menu bar instead.</p>
+</div>
+</section>
+<section id="build" class="split">
+<div><p class="label">Source available</p><h2>Build for Mac</h2><a href="https://github.com/EthanSK/scarlett-headset-relay#build-on-your-mac">Full instructions ↗</a></div>
+<div class="story">
+<p>For Apple silicon, macOS 14 or later, a 3rd Gen Scarlett 18i8 and an EPOS IMPACT 500. Connect the outputs you’ll use before building. The app uses your own device IDs.</p>
+<details><summary>Build commands</summary><p>Install Xcode command line tools and Python 3 first. There’s no prebuilt download.</p>
+<pre tabindex="0"><code>git clone https://github.com/EthanSK/scarlett-headset-relay.git
+cd scarlett-headset-relay
+./Source/build.sh
+open "outputs/Scarlett to Headset Relay.app"</code></pre></details>
+<details><summary>Set up Loopback and speaker mute</summary><p>In Focusrite Control, send your playback mix to Loopback 1–2. Leave the speakers on Monitor Outputs 1–2. Select Scarlett 18i8 USB on your Mac. Choose your connection in the relay and click Start at low volume.</p><p>Allow Microphone access to read Loopback. Optional speaker muting uses Accessibility to control Focusrite Control. Stop restores the speakers if the relay muted them.</p></details>
+<details><summary>USB or Bluetooth?</summary><p>USB uses the BTD 900c at 48 kHz. Direct Bluetooth uses the headset’s stereo output. Each remembers its own level. With both configured and blueutil installed, USB startup can disconnect the idle Bluetooth link once to prevent conflicting playback commands. The headset stays paired.</p><p>The relay never controls a music player or records audio.</p></details>
+</div>
+</section>
+</main>
+<footer><span>Scarlett to Headset Relay</span><a href="https://github.com/EthanSK/scarlett-headset-relay/blob/main/LICENSE">License</a><a href="https://github.com/EthanSK/scarlett-headset-relay/issues">Issues ↗</a></footer>
+<script src="demo.js"></script>
+</body>
+</html>
