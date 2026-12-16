@@ -4,7 +4,8 @@ set -euo pipefail
 source_dir=${0:A:h}
 task_dir=${source_dir:h}
 build_dir="$task_dir/work/artifacts.noindex"
-canonical_app="$task_dir/outputs/Scarlett to Headset Relay.app"
+# A staged build can target an existing installation outside the checkout.
+canonical_app="${RELAY_INSTALL_DIR:-$task_dir/outputs}/Scarlett to Headset Relay.app"
 if [[ "${1:-}" == "--staged" ]]; then
   deliverable_dir="$task_dir/outputs/Next Build"
 else

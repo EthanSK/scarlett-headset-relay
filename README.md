@@ -28,7 +28,7 @@ open "outputs/Scarlett to Headset Relay.app"
 ```
 
 4. Allow Microphone access for reading Scarlett inputs. Choose **Connection** in the menu bar, start at low volume and click **Start**. Check the Loopback and EPOS send meters, then listen. **Stop** ends the copy. Login launches the app stopped.
-5. Optional speaker mute requires Focusrite Control and Accessibility permission for the relay. Make **Monitor Outputs 1–2** visible. If the relay cannot verify that control, check it in Focusrite Control. Leave Loopback running.
+5. Optional speaker mute requires Focusrite Control and Accessibility permission for the relay. The relay looks for **Monitor Outputs 1–2** across Focusrite windows, including other displays and Spaces. It restores the routing page and scroll position after inspection. If Focusrite Control shows only a Scarlett Solo, the 18i8 mixer is unavailable. Check the device name in Settings before retrying. The relay never mutes another output or silently skips the requested mute. Leave Loopback running.
 
 The first build reads connected EPOS outputs and writes an ignored `DeviceIDs.local.json`. To add a missing connection or change hardware, stop and quit, move that file aside, connect the intended outputs and rebuild. Keep that file, the built app, command output and local logs private. The build uses a local signing identity when available and ad hoc signing otherwise. There is no prebuilt or notarized download.
 

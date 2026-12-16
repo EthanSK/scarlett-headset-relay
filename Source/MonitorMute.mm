@@ -9,8 +9,12 @@ std::string MonitorMute::inspect(const RelayDevices& selection) {
 void MonitorMute::begin(const RelayDevices& selection) {
     if(ownsMute)throw std::runtime_error("A previous monitor mute still needs restoration. Stop, then check Focusrite.");
     try {
-        const auto process=findProcess(selection);FocusriteMonitorControl control(process);
+        const auto process=findProcess(selection,true);FocusriteMonitorControl control(process);
         if(control.state()=="On") {control.restoreScroll();return;}
+        // Discovery can cross a Space or a device change. Verify the exact
+        // source again just before claiming a mute. Found and fixed by GPT-6.3 Astra.
+        if(findProcess(selection)!=process || control.state()!="Off")
+            throw std::runtime_error("Focusrite monitor Mute context could not be verified.");
         sourceUID=selection.source.uid;processID=process;writtenButton=(AXUIElementRef)CFRetain(control.button());ownsMute=true;hasExternalChange=false;
         control.setMuted(true);
         if(AXObserverCreate(processID,changed,&observer)==kAXErrorSuccess) {
@@ -38,11 +42,27 @@ std::string MonitorMute::restore() noexcept {
         control.restoreOwnedMute(writtenButton,true);control.restoreScroll();lastRestoration=alreadyOff?RestoreStatus::alreadyOff:(rebuilt?RestoreStatus::reidentified:RestoreStatus::restored);clearOwnership();return {};
     }catch(const std::exception& e) {lastRestoration=RestoreStatus::failed;return e.what();}catch(...) {lastRestoration=RestoreStatus::failed;return "Check Focusrite monitor Mute manually.";}
 }
-pid_t MonitorMute::findProcess(const RelayDevices& selection) {
+pid_t MonitorMute::findProcess(const RelayDevices& selection,bool allowLaunch) {
     if(!AXIsProcessTrusted())throw std::runtime_error("Monitor mute needs Accessibility access for this app in System Settings.");
     if(!hasMatchingMonitorSource(audioDevices(),selection.source))
         throw std::runtime_error("Monitor mute needs the same single Scarlett connected.");
     auto apps=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.focusrite.FocusriteControl"];
+    // Only an explicit mute can open the controller. A status read or Stop
+    // must never recreate the owner of a previous mute. Found and fixed by GPT-6.3 Astra.
+    if(!apps.count && allowLaunch) {
+        NSWorkspace *workspace=NSWorkspace.sharedWorkspace;
+        NSURL *url=[workspace URLForApplicationWithBundleIdentifier:@"com.focusrite.FocusriteControl"];
+        if(url) {
+            auto config=[NSWorkspaceOpenConfiguration configuration];
+            config.activates=NO;
+            auto done=dispatch_semaphore_create(0);
+            [workspace openApplicationAtURL:url configuration:config completionHandler:^(NSRunningApplication *,NSError *){
+                dispatch_semaphore_signal(done);
+            }];
+            dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC));
+            apps=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.focusrite.FocusriteControl"];
+        }
+    }
     if(apps.count!=1)throw std::runtime_error("Open Focusrite Control with its Output Routing controls available.");
     return apps.firstObject.processIdentifier;
 }

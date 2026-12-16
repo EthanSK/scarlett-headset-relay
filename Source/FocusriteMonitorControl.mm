@@ -1,5 +1,5 @@
 // Focusrite exposes only visible output rows. Its scrollbar AXValue is a string, not a number.
-// This helper preserves the list position and never selects another output or activates the app.
+// This helper preserves the list position and never selects another output or clicks by location.
 // Found and fixed by GPT-6.1 Sol.
 #include "FocusriteMonitorControl.hpp"
 #include <chrono>
@@ -42,21 +42,89 @@ static AXUIElementRef namedChild(AXUIElementRef parent,const char *role,const ch
     if(matches.size()!=1)throw std::runtime_error(std::string("Focusrite ")+title+" control is unavailable or ambiguous.");
     return (AXUIElementRef)CFRetain(matches.front());
 }
+// “Switch audio headset” needs the 18i8 even when the Solo is frontmost.
+// The same window can appear through several AX paths. Use object identity,
+// never display coordinates, ordering or a window title alone. Found and fixed by GPT-6.3 Astra.
+static NSArray *controllerWindows(AXUIElementRef app) {
+    NSMutableArray *windows=[NSMutableArray array];
+    auto add=[&](id candidate) {
+        if(!candidate || [windows containsObject:candidate])return;
+        auto e=(__bridge AXUIElementRef)candidate;
+        if(text(e,kAXRoleAttribute)=="AXWindow" && text(e,kAXTitleAttribute)=="Focusrite Control")
+            [windows addObject:candidate];
+    };
+    for(CFStringRef key:{kAXWindowsAttribute,kAXChildrenAttribute,CFSTR("AXChildrenInNavigationOrder")}) {
+        id list=attribute(app,key);
+        if([list isKindOfClass:NSArray.class])for(id candidate in list)add(candidate);
+    }
+    add(attribute(app,kAXMainWindowAttribute));
+    add(attribute(app,kAXFocusedWindowAttribute));
+    return windows;
+}
+
+// The Solo really does expose an empty Outputs group. Settings identifies it
+// even on Input Settings. Leave an already open drawer alone. Found and fixed by GPT-6.3 Astra.
+static bool showsSolo(AXUIElementRef window) {
+    auto settings=namedChild(window,"AXCheckBox","Settings",true);
+    if(!settings)return false;
+    __attribute__((objc_precise_lifetime)) id owner=CFBridgingRelease(settings);
+    auto toggle=(__bridge AXUIElementRef)owner;
+    const bool closed=text(toggle,kAXValueAttribute)=="Off";
+    if(closed)AXUIElementPerformAction(toggle,kAXPressAction);
+    if(text(toggle,kAXValueAttribute)!="On")return false;
+    // Settings can report On before the model text enters the tree. Only
+    // re-read during discovery, never repeat a press. Found and fixed by GPT-6.3 Astra.
+    unsigned models=0;
+    bool solo=false;
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(350);
+    do {
+        @autoreleasepool {
+            for(id value in attribute(window,kAXChildrenAttribute)) {
+                auto e=(__bridge AXUIElementRef)value;
+                if(text(e,kAXRoleAttribute)!="AXStaticText")continue;
+                auto label=text(e,kAXValueAttribute);
+                if(label.rfind("Scarlett ",0)==0){++models;solo=label=="Scarlett Solo (3rd Gen)";}
+            }
+        }
+    } while(!models && closed && std::chrono::steady_clock::now()<deadline);
+    if(closed && text(toggle,kAXValueAttribute)=="On") {
+        AXUIElementPerformAction(toggle,kAXPressAction);
+        if(text(toggle,kAXValueAttribute)!="Off")
+            throw std::runtime_error("Focusrite Control settings could not be restored.");
+    }
+    return models==1 && solo;
+}
+static constexpr auto soloMessage="Focusrite Control is showing the Scarlett Solo. It needs to show the 18i8 to mute the speakers.";
+
+static AXUIElementRef resolveWindow(AXUIElementRef app,pid_t pid) {
+    __attribute__((objc_precise_lifetime)) NSArray *windows=controllerWindows(app);
+    if(!windows.count) {
+        // Only try foreground recovery for a missing window. Don't steal back
+        // focus if someone switched apps in the meantime. Found and fixed by GPT-6.3 Astra.
+        auto target=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        auto previous=NSWorkspace.sharedWorkspace.frontmostApplication;
+        if([target.bundleIdentifier isEqualToString:@"com.focusrite.FocusriteControl"] &&
+           previous && !target.active && [target activateWithOptions:0]) {
+            windows=controllerWindows(app);
+            if(target.active && !previous.terminated)[previous activateWithOptions:0];
+        }
+    }
+    AXUIElementRef match=nullptr;
+    for(id item in windows) {
+        auto candidate=(__bridge AXUIElementRef)item;
+        if(windows.count>1 && showsSolo(candidate))continue;
+        if(match)throw std::runtime_error("Focusrite Control window is unavailable or ambiguous.");
+        match=candidate;
+    }
+    if(!match && windows.count)throw std::runtime_error(soloMessage);
+    if(!match)throw std::runtime_error("Focusrite Control window is unavailable or ambiguous.");
+    return (AXUIElementRef)CFRetain(match);
+}
 FocusriteMonitorControl::FocusriteMonitorControl(pid_t process) {
     try {
         application=AXUIElementCreateApplication(process);AXUIElementSetMessagingTimeout(application,0.5);
-        NSArray *windows=attribute(application,kAXWindowsAttribute);std::vector<AXUIElementRef> matches;
-        // On another Space, AXWindows can be empty while the same process's
-        // AXMainWindow still exposes the mixer. Never raise or switch desktops,
-        // or pick a winner from multiple matches. Found and fixed by GPT-6.3 Astra.
-        if([windows isKindOfClass:NSArray.class] && windows.count==0) {
-            id main=attribute(application,kAXMainWindowAttribute);
-            if(main)windows=@[main];
-        }
-        for(id value in windows) {auto element=(__bridge AXUIElementRef)value;
-            if(text(element,kAXRoleAttribute)=="AXWindow" && text(element,kAXTitleAttribute)=="Focusrite Control")matches.push_back(element);}
-        if(matches.size()!=1)throw std::runtime_error("Focusrite Control window is unavailable or ambiguous.");
-        window=(AXUIElementRef)CFRetain(matches.front());outputs=namedChild(window,"AXGroup","Outputs",true);
+        window=resolveWindow(application,process);
+        outputs=namedChild(window,"AXGroup","Outputs",true);
         if(!outputs) {
             unsigned remaining=64;
             if(showsDisconnectedHardware(window,3,remaining,std::chrono::steady_clock::now()+std::chrono::milliseconds(150)))
@@ -79,7 +147,8 @@ FocusriteMonitorControl::FocusriteMonitorControl(pid_t process) {
             for(id value in children) {auto child=(__bridge AXUIElementRef)value;
                 if(text(child,kAXRoleAttribute)=="AXScrollBar" && text(child,kAXOrientationAttribute)=="AXVerticalOrientation")scrollbars.push_back(child);
             }
-            if(scrollbars.size()!=1)throw std::runtime_error("Focusrite output list has no unique vertical scrollbar.");
+            if(scrollbars.empty() && showsSolo(window))throw std::runtime_error(soloMessage);
+            if(scrollbars.size()!=1)throw std::runtime_error("Check Monitor Outputs 1–2 in Focusrite Control. The relay couldn’t find the 18i8 monitor controls.");
             scrollbar=(AXUIElementRef)CFRetain(scrollbars.front());
             if(AXUIElementCopyAttributeValue(scrollbar,kAXValueAttribute,&previousScroll)!=kAXErrorSuccess || !previousScroll || CFGetTypeID(previousScroll)!=CFStringGetTypeID())
                 throw std::runtime_error("Focusrite output scroll position cannot be preserved.");
@@ -132,6 +201,13 @@ void FocusriteMonitorControl::restoreOwnedMute(AXUIElementRef originalButton,boo
     setMuted(false);
 }
 void FocusriteMonitorControl::restoreScroll() {
+    // Keep a newer manual scroll, but don't report a failed read as a
+    // successful restoration. Found and fixed by GPT-6.3 Astra.
+    if(hasChangedScroll) {
+        const auto now=text(scrollbar,kAXValueAttribute);
+        if(now.empty())throw std::runtime_error("Monitor action finished, but the Focusrite list position was not confirmed.");
+        if(now!="0")hasChangedScroll=false;
+    }
     if(hasChangedScroll) {
         if(AXUIElementSetAttributeValue(scrollbar,kAXValueAttribute,previousScroll)!=kAXErrorSuccess)
             throw std::runtime_error("Monitor action finished, but the Focusrite list position could not be restored.");

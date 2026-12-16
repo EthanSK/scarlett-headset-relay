@@ -8,9 +8,16 @@ static bool duplicateMonitor,wrongHelp,canPress,ignorePress,pressReportsError,in
 static unsigned pagePresses;
 static unsigned presses,scrollWrites;
 static bool otherSpace,ambiguousWindow,missingMain,soloMixer;
-static NSDictionary *analogueNode;
+static NSDictionary *analogueNode,*soloWindow,*settings,*model,*secondWindow;
+static bool frontSolo,drawer,onlySolo,childOnly,focusedOnly,missingBar,duplicateBar,lateModel;
+static unsigned drawerPresses,drawerReads;
+
 static NSDictionary *appNode,*windowNode,*outputsNode,*monitorNode,*buttonNode,*scrollNode,*inputPageNode,*outputPageNode;
 static void resetFake() {
+    frontSolo=drawer=onlySolo=childOnly=focusedOnly=missingBar=duplicateBar=lateModel=false;
+    drawerPresses=drawerReads=0;
+    soloWindow=@{@"kind":@"solo"};secondWindow=@{@"kind":@"second"};
+    settings=@{@"kind":@"settings"};model=@{@"kind":@"model"};
     otherSpace=ambiguousWindow=missingMain=soloMixer=false;
     analogueNode=@{@"kind":@"analogue"};
     scrollValue=@"286";muteValue=@"Off";duplicateMonitor=wrongHelp=ignorePress=pressReportsError=false;canPress=true;presses=scrollWrites=0;inputPageOn=false;disconnected=false;pagePresses=0;
@@ -21,24 +28,33 @@ static AXUIElementRef fakeCreate(pid_t){return (AXUIElementRef)CFRetain((__bridg
 static AXError fakeTimeout(AXUIElementRef,float){return kAXErrorSuccess;}
 static AXError fakeCopy(AXUIElementRef e,CFStringRef k,CFTypeRef *out) {
     id node=(__bridge id)e,value=nil;NSString *key=(__bridge NSString*)k;
-    if([key isEqualToString:@"AXWindows"] && node==appNode)value=otherSpace?@[]:ambiguousWindow?@[windowNode,windowNode]:@[windowNode];
-    if([key isEqualToString:@"AXMainWindow"] && node==appNode && !missingMain)value=windowNode;
+    if([key isEqualToString:@"AXWindows"] && node==appNode)value=otherSpace?@[]:ambiguousWindow?@[windowNode,secondWindow]:(frontSolo||onlySolo)?@[soloWindow]:@[windowNode];
+    if(node==appNode && [key isEqualToString:@"AXFocusedWindow"] && focusedOnly)value=windowNode;
+    if(node==appNode && [key isEqualToString:@"AXChildren"] && childOnly)value=@[windowNode];
+    if([key isEqualToString:@"AXMainWindow"] && node==appNode && !missingMain)value=onlySolo?soloWindow:windowNode;
     if([key isEqualToString:@"AXTitle"]) {
-        if(node==windowNode)value=@"Focusrite Control";
+        if(node==windowNode||node==secondWindow||node==soloWindow)value=@"Focusrite Control";
+        if(node==settings)value=@"Settings";
         if(node==outputsNode)value=@"Outputs";
         if(node==analogueNode)value=@"Analogue 3-4";
         if(node==monitorNode)value=@"Monitor Outputs 1-2";
         if(node==buttonNode)value=@"Mute";
         if(node==inputPageNode)value=@"Input Settings";if(node==outputPageNode)value=@"Output Routing";
     }
-    if([key isEqualToString:@"AXRole"])value=node==windowNode?@"AXWindow":(node==inputPageNode||node==outputPageNode)?@"AXRadioButton":node==scrollNode?@"AXScrollBar":node==buttonNode?@"AXButton":@"AXGroup";
+    if([key isEqualToString:@"AXRole"])value=node==model?@"AXStaticText":node==settings?@"AXCheckBox":(node==windowNode||node==secondWindow||node==soloWindow)?@"AXWindow":(node==inputPageNode||node==outputPageNode)?@"AXRadioButton":node==scrollNode?@"AXScrollBar":node==buttonNode?@"AXButton":@"AXGroup";
     if([key isEqualToString:@"AXChildren"]) {
+        if(node==soloWindow) {
+            value=@[settings,outputsNode];
+            if(drawer && (!lateModel || ++drawerReads>1))value=@[settings,model,outputsNode];
+        }
         if(node==windowNode)value=disconnected?@[buttonNode]:inputPageOn?@[inputPageNode,outputPageNode]:@[inputPageNode,outputPageNode,outputsNode];
         if(node==outputsNode)value=[scrollValue isEqualToString:@"0"]?(duplicateMonitor?@[monitorNode,monitorNode,analogueNode,scrollNode]:soloMixer?@[monitorNode,scrollNode]:@[monitorNode,analogueNode,scrollNode]):@[scrollNode];
+        if(node==outputsNode && (onlySolo||missingBar))value=@[];
+        if(node==outputsNode && duplicateBar)value=@[scrollNode,scrollNode];
         if(node==monitorNode)value=@[buttonNode];
     }
     if([key isEqualToString:@"AXOrientation"] && node==scrollNode)value=@"AXVerticalOrientation";
-    if([key isEqualToString:@"AXValue"])value=node==scrollNode?scrollValue:node==buttonNode?(disconnected?@"No Hardware Connected 3.20.0.220":muteValue):node==inputPageNode?(inputPageOn?@"On":@"Off"):node==outputPageNode?(inputPageOn?@"Off":@"On"):nil;
+    if([key isEqualToString:@"AXValue"])value=node==settings?(drawer?@"On":@"Off"):node==model?@"Scarlett Solo (3rd Gen)":node==scrollNode?scrollValue:node==buttonNode?(disconnected?@"No Hardware Connected 3.20.0.220":muteValue):node==inputPageNode?(inputPageOn?@"On":@"Off"):node==outputPageNode?(inputPageOn?@"Off":@"On"):nil;
     if([key isEqualToString:@"AXEnabled"] && node==buttonNode)value=@YES;
     if([key isEqualToString:@"AXHelp"] && node==buttonNode)value=wrongHelp?@"Mute Loopback 1-2":[muteValue isEqualToString:@"On"]?@"Unmute Monitor Outputs 1-2":@"Mute Monitor Outputs 1-2";
     if(!value)return kAXErrorNoValue;
@@ -54,6 +70,7 @@ static AXError fakeActions(AXUIElementRef e,CFArrayRef *out) {
     assert((__bridge id)e==buttonNode);*out=(CFArrayRef)CFRetain((__bridge CFTypeRef)(canPress?@[(__bridge NSString*)kAXPressAction]:@[]));return kAXErrorSuccess;
 }
 static AXError fakePress(AXUIElementRef e,CFStringRef a) {
+    if((__bridge id)e==settings){assert(CFEqual(a,kAXPressAction));drawer=!drawer;++drawerPresses;return kAXErrorSuccess;}
     if((__bridge id)e==inputPageNode || (__bridge id)e==outputPageNode){assert(CFEqual(a,kAXPressAction));inputPageOn=(__bridge id)e==inputPageNode;++pagePresses;return kAXErrorSuccess;}
     assert((__bridge id)e==buttonNode && CFEqual(a,kAXPressAction));++presses;
     if(!ignorePress)muteValue=[muteValue isEqualToString:@"Off"]?@"On":@"Off";
@@ -68,6 +85,19 @@ static AXError fakePress(AXUIElementRef e,CFStringRef a) {
 #include "FocusriteMonitorControl.mm"
 static bool constructionFails(){try{FocusriteMonitorControl c(1);return false;}catch(...){return true;}}
 int main(){@autoreleasepool{
+    resetFake();frontSolo=true;lateModel=true;
+    {FocusriteMonitorControl c(1);c.setMuted(true);c.setMuted(true);assert(presses==1 && !drawer && drawerPresses==2);}
+    resetFake();onlySolo=true;bool identified=false;
+    try{FocusriteMonitorControl c(1);}catch(const std::runtime_error& e){identified=std::string(e.what()).find("Scarlett Solo")!=std::string::npos;}
+    assert(identified && !drawer && drawerPresses==2 && presses==0 && scrollWrites==0);
+    resetFake();onlySolo=drawer=true;assert(constructionFails() && drawer && !drawerPresses && !presses);
+    resetFake();otherSpace=missingMain=childOnly=true;{FocusriteMonitorControl c(1);assert(c.state()=="Off");}
+    resetFake();otherSpace=missingMain=focusedOnly=true;{FocusriteMonitorControl c(1);assert(c.state()=="Off");}
+    resetFake();missingBar=inputPageOn=true;assert(constructionFails() && inputPageOn && presses==0);
+    resetFake();duplicateBar=true;assert(constructionFails() && presses==0 && !scrollWrites);
+    resetFake();scrollValue=@"0";{FocusriteMonitorControl c(1);assert(!scrollWrites && !drawerPresses && !pagePresses);}
+    resetFake();{FocusriteMonitorControl c(1);scrollValue=@"110";}assert([scrollValue isEqualToString:@"110"]);
+
     resetFake();otherSpace=true;
     {FocusriteMonitorControl c(1);c.setMuted(true);c.restoreOwnedMute(c.button());assert(c.state()=="Off" && presses==2);}
     assert([scrollValue isEqualToString:@"286"]);
