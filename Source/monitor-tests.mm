@@ -10,12 +10,12 @@ static unsigned presses,scrollWrites;
 static bool otherSpace,ambiguousWindow,missingMain,soloMixer;
 static NSDictionary *analogueNode,*soloWindow,*settings,*model,*secondWindow;
 static bool frontSolo,drawer,onlySolo,childOnly,focusedOnly,missingBar,duplicateBar,lateModel;
-static unsigned drawerPresses,drawerReads;
+static unsigned drawerPresses,drawerReads,lateWindow,latePage,lateRow;
 
 static NSDictionary *appNode,*windowNode,*outputsNode,*monitorNode,*buttonNode,*scrollNode,*inputPageNode,*outputPageNode;
 static void resetFake() {
     frontSolo=drawer=onlySolo=childOnly=focusedOnly=missingBar=duplicateBar=lateModel=false;
-    drawerPresses=drawerReads=0;
+    drawerPresses=drawerReads=lateWindow=latePage=lateRow=0;
     soloWindow=@{@"kind":@"solo"};secondWindow=@{@"kind":@"second"};
     settings=@{@"kind":@"settings"};model=@{@"kind":@"model"};
     otherSpace=ambiguousWindow=missingMain=soloMixer=false;
@@ -32,6 +32,7 @@ static AXError fakeCopy(AXUIElementRef e,CFStringRef k,CFTypeRef *out) {
     if(node==appNode && [key isEqualToString:@"AXFocusedWindow"] && focusedOnly)value=windowNode;
     if(node==appNode && [key isEqualToString:@"AXChildren"] && childOnly)value=@[windowNode];
     if([key isEqualToString:@"AXMainWindow"] && node==appNode && !missingMain)value=onlySolo?soloWindow:windowNode;
+    if(node==appNode && lateWindow) {if([key isEqualToString:@"AXFocusedWindow"])--lateWindow;return kAXErrorNoValue;}
     if([key isEqualToString:@"AXTitle"]) {
         if(node==windowNode||node==secondWindow||node==soloWindow)value=@"Focusrite Control";
         if(node==settings)value=@"Settings";
@@ -49,6 +50,8 @@ static AXError fakeCopy(AXUIElementRef e,CFStringRef k,CFTypeRef *out) {
         }
         if(node==windowNode)value=disconnected?@[buttonNode]:inputPageOn?@[inputPageNode,outputPageNode]:@[inputPageNode,outputPageNode,outputsNode];
         if(node==outputsNode)value=[scrollValue isEqualToString:@"0"]?(duplicateMonitor?@[monitorNode,monitorNode,analogueNode,scrollNode]:soloMixer?@[monitorNode,scrollNode]:@[monitorNode,analogueNode,scrollNode]):@[scrollNode];
+        if(node==windowNode && latePage && !inputPageOn){--latePage;value=@[inputPageNode,outputPageNode];}
+        if(node==outputsNode && lateRow && [scrollValue isEqualToString:@"0"]){--lateRow;value=@[scrollNode];}
         if(node==outputsNode && (onlySolo||missingBar))value=@[];
         if(node==outputsNode && duplicateBar)value=@[scrollNode,scrollNode];
         if(node==monitorNode)value=@[buttonNode];
@@ -85,6 +88,9 @@ static AXError fakePress(AXUIElementRef e,CFStringRef a) {
 #include "FocusriteMonitorControl.mm"
 static bool constructionFails(){try{FocusriteMonitorControl c(1);return false;}catch(...){return true;}}
 int main(){@autoreleasepool{
+    resetFake();lateWindow=2;lateRow=2;latePage=2;inputPageOn=true;
+    {FocusriteMonitorControl c(1,true);c.setMuted(true);assert(presses==1 && !lateWindow && !latePage && !lateRow);}
+    assert(inputPageOn && pagePresses==2 && scrollWrites==2 && [scrollValue isEqualToString:@"286"]);
     resetFake();frontSolo=true;lateModel=true;
     {FocusriteMonitorControl c(1);c.setMuted(true);c.setMuted(true);assert(presses==1 && !drawer && drawerPresses==2);}
     resetFake();onlySolo=true;bool identified=false;

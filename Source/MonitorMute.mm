@@ -9,7 +9,8 @@ std::string MonitorMute::inspect(const RelayDevices& selection) {
 void MonitorMute::begin(const RelayDevices& selection) {
     if(ownsMute)throw std::runtime_error("A previous monitor mute still needs restoration. Stop, then check Focusrite.");
     try {
-        const auto process=findProcess(selection,true);FocusriteMonitorControl control(process);
+        bool launched=false;
+        const auto process=findProcess(selection,&launched);FocusriteMonitorControl control(process,launched);
         if(control.state()=="On") {control.restoreScroll();return;}
         // Discovery can cross a Space or a device change. Verify the exact
         // source again just before claiming a mute. Found and fixed by GPT-6.3 Astra.
@@ -42,17 +43,18 @@ std::string MonitorMute::restore() noexcept {
         control.restoreOwnedMute(writtenButton,true);control.restoreScroll();lastRestoration=alreadyOff?RestoreStatus::alreadyOff:(rebuilt?RestoreStatus::reidentified:RestoreStatus::restored);clearOwnership();return {};
     }catch(const std::exception& e) {lastRestoration=RestoreStatus::failed;return e.what();}catch(...) {lastRestoration=RestoreStatus::failed;return "Check Focusrite monitor Mute manually.";}
 }
-pid_t MonitorMute::findProcess(const RelayDevices& selection,bool allowLaunch) {
+pid_t MonitorMute::findProcess(const RelayDevices& selection,bool *didLaunch) {
     if(!AXIsProcessTrusted())throw std::runtime_error("Monitor mute needs Accessibility access for this app in System Settings.");
     if(!hasMatchingMonitorSource(audioDevices(),selection.source))
         throw std::runtime_error("Monitor mute needs the same single Scarlett connected.");
     auto apps=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.focusrite.FocusriteControl"];
     // Only an explicit mute can open the controller. A status read or Stop
     // must never recreate the owner of a previous mute. Found and fixed by GPT-6.3 Astra.
-    if(!apps.count && allowLaunch) {
+    if(!apps.count && didLaunch) {
         NSWorkspace *workspace=NSWorkspace.sharedWorkspace;
         NSURL *url=[workspace URLForApplicationWithBundleIdentifier:@"com.focusrite.FocusriteControl"];
         if(url) {
+            *didLaunch=true;
             auto config=[NSWorkspaceOpenConfiguration configuration];
             config.activates=NO;
             auto done=dispatch_semaphore_create(0);

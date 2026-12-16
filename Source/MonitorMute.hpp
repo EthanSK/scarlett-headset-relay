@@ -30,7 +30,7 @@ private:
     std::string sourceUID;
     pid_t processID=0;
     AXUIElementRef writtenButton=nullptr;
-    pid_t findProcess(const RelayDevices& selection,bool allowLaunch=false);
+    pid_t findProcess(const RelayDevices& selection,bool *didLaunch=nullptr);
     void clearOwnership() noexcept;
     static void changed(AXObserverRef,AXUIElementRef,CFStringRef,void*);
 };

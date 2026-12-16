@@ -6,7 +6,7 @@
 
 class FocusriteMonitorControl {
 public:
-    explicit FocusriteMonitorControl(pid_t process);
+    explicit FocusriteMonitorControl(pid_t process,bool launched=false);
     ~FocusriteMonitorControl();
     FocusriteMonitorControl(const FocusriteMonitorControl&)=delete;
     FocusriteMonitorControl& operator=(const FocusriteMonitorControl&)=delete;

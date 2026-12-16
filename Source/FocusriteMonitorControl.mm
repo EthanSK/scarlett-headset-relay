@@ -5,6 +5,7 @@
 #include <chrono>
 #include <stdexcept>
 #include <vector>
+#include <thread>
 
 static id attribute(AXUIElementRef element,CFStringRef key) {
     CFTypeRef result=nullptr;if(AXUIElementCopyAttributeValue(element,key,&result)!=kAXErrorSuccess)return nil;
@@ -41,6 +42,19 @@ static AXUIElementRef namedChild(AXUIElementRef parent,const char *role,const ch
     if(matches.empty() && optional)return nullptr;
     if(matches.size()!=1)throw std::runtime_error(std::string("Focusrite ")+title+" control is unavailable or ambiguous.");
     return (AXUIElementRef)CFRetain(matches.front());
+}
+// JUCE can publish a new page or row after the AX action returns.
+// Re-read only missing nodes, never repeat a press or tolerate ambiguity.
+// Found and fixed by GPT-6.3 Astra.
+static AXUIElementRef revealedChild(AXUIElementRef parent,const char *role,const char *title) {
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(300);
+    do {
+        @autoreleasepool {
+            if(auto child=namedChild(parent,role,title,true))return child;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(12));
+    } while(std::chrono::steady_clock::now()<deadline);
+    return namedChild(parent,role,title);
 }
 // “Switch audio headset” needs the 18i8 even when the Solo is frontmost.
 // The same window can appear through several AX paths. Use object identity,
@@ -86,6 +100,7 @@ static bool showsSolo(AXUIElementRef window) {
                 if(label.rfind("Scarlett ",0)==0){++models;solo=label=="Scarlett Solo (3rd Gen)";}
             }
         }
+        if(!models && closed)std::this_thread::sleep_for(std::chrono::milliseconds(12));
     } while(!models && closed && std::chrono::steady_clock::now()<deadline);
     if(closed && text(toggle,kAXValueAttribute)=="On") {
         AXUIElementPerformAction(toggle,kAXPressAction);
@@ -96,8 +111,29 @@ static bool showsSolo(AXUIElementRef window) {
 }
 static constexpr auto soloMessage="Focusrite Control is showing the Scarlett Solo. It needs to show the 18i8 to mute the speakers.";
 
-static AXUIElementRef resolveWindow(AXUIElementRef app,pid_t pid) {
-    __attribute__((objc_precise_lifetime)) NSArray *windows=controllerWindows(app);
+// Launch and Space activation can finish before the mixer appears. Keep
+// the normal single-read path and give a partial AX tree time to settle.
+// Found and fixed by GPT-6.3 Astra.
+static NSArray *readyWindows(AXUIElementRef app,int timeoutMs) {
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(timeoutMs);
+    for(;;) {
+        @autoreleasepool {
+            NSArray *windows=controllerWindows(app);
+            if(windows.count>1 || std::chrono::steady_clock::now()>=deadline)return windows;
+            if(windows.count==1) {
+                auto candidate=(__bridge AXUIElementRef)windows.firstObject;
+                for(id child in attribute(candidate,kAXChildrenAttribute)) {
+                    auto e=(__bridge AXUIElementRef)child;
+                    const auto title=text(e,kAXTitleAttribute);
+                    if(title=="Outputs" || title=="Output Routing")return windows;
+                }
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+}
+static AXUIElementRef resolveWindow(AXUIElementRef app,pid_t pid,bool launched) {
+    __attribute__((objc_precise_lifetime)) NSArray *windows=launched?readyWindows(app,1600):controllerWindows(app);
     if(!windows.count) {
         // Only try foreground recovery for a missing window. Don't steal back
         // focus if someone switched apps in the meantime. Found and fixed by GPT-6.3 Astra.
@@ -105,7 +141,7 @@ static AXUIElementRef resolveWindow(AXUIElementRef app,pid_t pid) {
         auto previous=NSWorkspace.sharedWorkspace.frontmostApplication;
         if([target.bundleIdentifier isEqualToString:@"com.focusrite.FocusriteControl"] &&
            previous && !target.active && [target activateWithOptions:0]) {
-            windows=controllerWindows(app);
+            windows=readyWindows(app,450);
             if(target.active && !previous.terminated)[previous activateWithOptions:0];
         }
     }
@@ -120,10 +156,10 @@ static AXUIElementRef resolveWindow(AXUIElementRef app,pid_t pid) {
     if(!match)throw std::runtime_error("Focusrite Control window is unavailable or ambiguous.");
     return (AXUIElementRef)CFRetain(match);
 }
-FocusriteMonitorControl::FocusriteMonitorControl(pid_t process) {
+FocusriteMonitorControl::FocusriteMonitorControl(pid_t process,bool launched) {
     try {
         application=AXUIElementCreateApplication(process);AXUIElementSetMessagingTimeout(application,0.5);
-        window=resolveWindow(application,process);
+        window=resolveWindow(application,process,launched);
         outputs=namedChild(window,"AXGroup","Outputs",true);
         if(!outputs) {
             unsigned remaining=64;
@@ -138,7 +174,7 @@ FocusriteMonitorControl::FocusriteMonitorControl(pid_t process) {
             hasChangedPage=true;
             if(AXUIElementPerformAction(outputPage,kAXPressAction)!=kAXErrorSuccess)
                 throw std::runtime_error("Cannot show Focusrite Output Routing.");
-            outputs=namedChild(window,"AXGroup","Outputs");
+            outputs=revealedChild(window,"AXGroup","Outputs");
             if(text(outputPage,kAXValueAttribute)!="On")throw std::runtime_error("Focusrite Output Routing was not confirmed.");
         }
         monitor=namedChild(outputs,"AXGroup","Monitor Outputs 1-2",true);
@@ -156,7 +192,7 @@ FocusriteMonitorControl::FocusriteMonitorControl(pid_t process) {
             hasChangedScroll=true;
             if(AXUIElementSetAttributeValue(scrollbar,kAXValueAttribute,CFSTR("0"))!=kAXErrorSuccess)
                 throw std::runtime_error("Cannot reveal Focusrite monitor outputs.");
-            monitor=namedChild(outputs,"AXGroup","Monitor Outputs 1-2");
+            monitor=revealedChild(outputs,"AXGroup","Monitor Outputs 1-2");
         }
         // A Solo has no outputs 3-4. Refuse a different mixer, even when a
         // Monitor Outputs 1-2 label is present. Found and fixed by GPT-6.3 Astra.
