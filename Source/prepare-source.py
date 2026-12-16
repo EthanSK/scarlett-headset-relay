@@ -197,6 +197,19 @@ def failure_receipt(receipt: dict[str, Any], recovery: str) -> dict[str, Any]:
     return result
 
 
+def current_routes(metadata: dict[str, Any]) -> dict[str, Any] | None:
+    """An incomplete snapshot must fall back to the original route checks."""
+    routes = metadata.get('currentRoutes')
+    if not metadata.get('sourceDefault') or not isinstance(routes, dict):
+        return None
+    if set(routes) != {'input', 'output', 'system'} or any(
+        not isinstance(route, dict) or not route.get('uid') or not route.get('name')
+        for route in routes.values()
+    ):
+        return None
+    return routes if routes['output']['name'] == 'Scarlett 18i8 USB' else None
+
+
 def prepare_and_start(backend: RelayBackend, flags: list[str], dry_run: bool = False, destination: str | None = None) -> dict[str, Any]:
     state = backend.relay('status') if dry_run else backend.ensure_app()
     if state.get('busy') or state.get('ownsMonitorMute') and not state.get('running'):
@@ -204,14 +217,16 @@ def prepare_and_start(backend: RelayBackend, flags: list[str], dry_run: bool = F
     requested = destination or state.get('preferredDestination', 'bluetooth')
     verify_flags = ['--destination', requested] if destination else []
     start_flags = [*flags, *verify_flags]
-    metadata = backend.relay('verify', verify_flags or None)
+    verify_flags = [*verify_flags, '--current-routes']
+    metadata = backend.relay('verify', verify_flags)
     needs_connection = requested == 'bluetooth' and metadata.get('state') != 'verified_metadata' and (state.get('destinationAvailability') == 'unavailable' or destination == 'bluetooth')
     if metadata.get('state') != 'verified_metadata' and not needs_connection:
         return {'ok': False, 'state': 'unavailable', 'message': metadata.get('message', 'Relay devices unavailable')}
-    previous = {kind: backend.current(kind) for kind in ('input', 'output', 'system')}
+    snapshot = current_routes(metadata)
+    previous = snapshot or {kind: backend.current(kind) for kind in ('input', 'output', 'system')}
     if dry_run:
         would_connect = needs_connection and backend.headset_info().get('connected') is not True
-        return {'ok': True, 'state': 'validated', 'sent': False, 'wouldConnectHeadset': would_connect, 'wouldPrepareSource': previous['output']['uid'] != backend.source_output()['uid'],
+        return {'ok': True, 'state': 'validated', 'sent': False, 'wouldConnectHeadset': would_connect, 'wouldPrepareSource': not snapshot and previous['output']['uid'] != backend.source_output()['uid'],
                 'input': previous['input']['name'], 'output': previous['output']['name'], 'system': previous['system']['name'],
                 'usbBluetoothPlan': metadata.get('usbBluetoothPlan', 'not_verified') if requested == 'usb' else 'not_applicable',
                 'startFlags': start_flags}
@@ -239,7 +254,7 @@ def prepare_and_start(backend: RelayBackend, flags: list[str], dry_run: bool = F
         # A concurrent user choice wins; never silently replace a newer snapshot.
         if connected:
             backend.preserve_connection_routes(previous)
-        if any(backend.current(kind)['uid'] != previous[kind]['uid'] and not (connected and kind == 'output' and backend.current(kind)['uid'].lower() == HEADSET_OUTPUT_UID) for kind in previous):
+        if not snapshot and any(backend.current(kind)['uid'] != previous[kind]['uid'] and not (connected and kind == 'output' and backend.current(kind)['uid'].lower() == HEADSET_OUTPUT_UID) for kind in previous):
             raise PreparationError('Audio selection changed before Headset preparation')
         if not metadata.get('sourceDefault'):
             owned_uid = backend.source_output()['uid']
@@ -249,9 +264,15 @@ def prepare_and_start(backend: RelayBackend, flags: list[str], dry_run: bool = F
                 raise PreparationError('Scarlett output selection or microphone preservation was not verified')
         if not changed:
             owned_uid = previous['output']['uid']
-        if backend.relay('verify', verify_flags or None).get('ok') is not True:
+        # On an already selected Scarlett there is no intervening write.
+        # Compare all three routes again immediately before the single Start.
+        verified = backend.relay('verify', verify_flags)
+        if verified.get('ok') is not True:
             raise PreparationError('Scarlett Loopback preparation was not verified')
-        if any(backend.current(kind)['uid'] != previous[kind]['uid'] for kind in ('input', 'system')):
+        fresh = current_routes(verified)
+        if snapshot and (fresh['output'] if fresh else backend.current('output'))['uid'] != previous['output']['uid']:
+            raise PreparationError('Audio selection changed before Headset preparation')
+        if any((fresh[kind] if fresh else backend.current(kind))['uid'] != previous[kind]['uid'] for kind in ('input', 'system')):
             raise PreparationError('Microphone or alert output changed during Headset preparation')
         try:
             receipt = backend.relay('start', start_flags)
@@ -260,8 +281,13 @@ def prepare_and_start(backend: RelayBackend, flags: list[str], dry_run: bool = F
             # undo the route of a possibly active relay. Resolve with one readback.
             receipt = backend.relay('status')
         if receipt.get('_exitCode', 0) == 0 and receipt.get('ok') and receipt.get('state') == 'running' and receipt.get('running'):
-            preserved = all(backend.current(kind)['uid'] == previous[kind]['uid'] for kind in ('input', 'system'))
-            prepared = backend.relay('verify', verify_flags or None).get('ok') is True
+            after = backend.relay('verify', verify_flags)
+            final = current_routes(after)
+            preserved = all((final[kind] if final else backend.current(kind))['uid'] == previous[kind]['uid'] for kind in ('input', 'system'))
+            prepared = after.get('ok') is True
+            if prepared and snapshot:
+                output = final['output'] if final else backend.current('output')
+                prepared = output['uid'] == previous['output']['uid']
             return {**receipt, 'ok': bool(preserved and prepared), 'state': 'running' if preserved and prepared else 'unknown', 'connectedHeadset':connected, 'preparedSource': changed,
                     'inputPreserved': preserved, 'alertsPreserved': preserved, 'outputPrepared': prepared}
         current = backend.relay('status')

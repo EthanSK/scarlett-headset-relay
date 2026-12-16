@@ -32,6 +32,24 @@ static void awaitDeviceMetadata(RelayTarget target) {
     waitForAudioReadiness([target]{try{findRelayDevices(audioDevices(),target);return true;}catch(...){return false;}},changed,std::chrono::seconds(3));
     AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject,&property,audioNotificationQueue(),listener);
 }
+// “Switch audio headset” already verifies the Scarlett before and after
+// Start. Read the current routes there too, without launching one utility
+// per selection. Keep identities out of normal receipts. Found and fixed by GPT-6.3 Astra.
+static NSDictionary *currentRoute(AudioObjectPropertySelector selector) {
+    auto device=readProperty<AudioDeviceID>(kAudioObjectSystemObject,selector);
+    return @{@"uid":string(readString(device,kAudioDevicePropertyDeviceUID)),
+             @"name":string(readString(device,kAudioObjectPropertyName))};
+}
+static NSDictionary *withCurrentRoutes(NSDictionary *metadata) {
+    if(![metadata[@"sourceDefault"] boolValue])return metadata;
+    try {
+        NSMutableDictionary *result=[metadata mutableCopy];
+        result[@"currentRoutes"]=@{@"input":currentRoute(kAudioHardwarePropertyDefaultInputDevice),
+                                   @"output":currentRoute(kAudioHardwarePropertyDefaultOutputDevice),
+                                   @"system":currentRoute(kAudioHardwarePropertyDefaultSystemOutputDevice)};
+        return result;
+    }catch(const std::exception&) {return metadata;}
+}
 static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySettings::destination(NSUserDefaults.standardUserDefaults)) {
     try {
         auto devices=findRelayDevices(audioDevices(),target);
@@ -625,7 +643,7 @@ int main() {
             NSUInteger index=[arguments indexOfObject:@"--command"];
             if(index+1>=arguments.count)return 64;
             NSString *command=arguments[index+1];
-            NSNumber *gain=nil,*muteChoice=nil,*startMuteOverride=nil;bool dryRun=false,waitForDevices=false;NSString *destination=nil;
+            NSNumber *gain=nil,*muteChoice=nil,*startMuteOverride=nil;bool dryRun=false,waitForDevices=false,includeRoutes=false;NSString *destination=nil;
             NSUInteger next=index+2;
             if([command isEqualToString:@"gain"]) {
                 if(next>=arguments.count)return 64;
@@ -643,6 +661,7 @@ int main() {
                     if([flag isEqualToString:@"--destination"] && !destination && next<arguments.count)destination=arguments[next++];
                     else if([command isEqualToString:@"start"] && !startMuteOverride && [flag isEqualToString:@"--mute-monitors"])startMuteOverride=@YES;
                     else if([command isEqualToString:@"start"] && !startMuteOverride && [flag isEqualToString:@"--no-mute-monitors"])startMuteOverride=@NO;
+                    else if([command isEqualToString:@"verify"] && !includeRoutes && [flag isEqualToString:@"--current-routes"])includeRoutes=true;
                     else if([command isEqualToString:@"verify"] && !waitForDevices && [flag isEqualToString:@"--wait-for-devices"])waitForDevices=true;
                     else return 64;
                 }
@@ -650,7 +669,7 @@ int main() {
             RelayTarget target=RelaySettings::destination(NSUserDefaults.standardUserDefaults);
             if(destination && !parseTarget(destination.UTF8String,target))return 64;
             if(next!=arguments.count) {std::cerr<<"Unexpected command arguments\n";return 64;}
-            if([command isEqualToString:@"verify"]) {if(waitForDevices)awaitDeviceMetadata(target);auto result=verification(false,target);NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingSortedKeys error:nil];std::cout.write((const char*)data.bytes,data.length);std::cout<<"\n";return [result[@"ok"] boolValue]?0:1;}
+            if([command isEqualToString:@"verify"]) {if(waitForDevices)awaitDeviceMetadata(target);auto result=verification(false,target);if(includeRoutes)result=withCurrentRoutes(result);NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingSortedKeys error:nil];std::cout.write((const char*)data.bytes,data.length);std::cout<<"\n";return [result[@"ok"] boolValue]?0:1;}
             return runControlCommand(command,startMuteOverride,gain,dryRun,muteChoice,destination);
         }
         [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];

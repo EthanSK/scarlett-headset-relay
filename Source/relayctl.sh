@@ -9,7 +9,8 @@ fi
 relay_command=$1
 shift
 if [[ "$relay_command" == start && " ${*} " == *" --prepare-source "* ]]; then
-  source_dir="$relay_dir/Source"
+  source_dir="$relay_dir/Scarlett to Headset Relay.app/Contents/Resources"
+  [[ -f "$source_dir/prepare-source.py" ]] || source_dir="$relay_dir/Source"
   [[ -f "$source_dir/prepare-source.py" ]] || source_dir="$relay_dir/../Source"
   exec /usr/bin/python3 "$source_dir/prepare-source.py" "$relay_dir" "$@"
 fi

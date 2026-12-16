@@ -55,6 +55,7 @@ PLIST
 swift "$source_dir/draw-icon.swift" "$build_dir/AppIcon.iconset"
 iconutil --convert icns "$build_dir/AppIcon.iconset" --output "$app/Contents/Resources/AppIcon.icns"
 cp "$task_dir/LICENSE" "$task_dir/LICENSING.md" "$app/Contents/Resources/"
+cp "$source_dir/prepare-source.py" "$app/Contents/Resources/"
 cp "$source_dir/relayctl.sh" "$deliverable_dir/relayctl"
 chmod +x "$deliverable_dir/relayctl"
 signing_identity=${RELAY_CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/"Developer ID Application:/{print $2; exit}')}

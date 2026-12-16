@@ -232,3 +232,35 @@ for choice in ('usb', None, 'bluetooth'):
     assert not receipt['sent'] and fake.routes == before
     assert [call[0] for call in fake.calls] == ['status', 'verify']
 print('PASS USB dry-run reports native plan, no command sent, explicit Bluetooth untouched')
+
+class Snapshot(Fake):
+    def __init__(self, change=None, when=2):
+        super().__init__()
+        self.routes['output']=self.source_output()
+        self.change,self.when,self.checks=change,when,0
+    def current(self,kind):
+        if self.change=='output' and self.checks==3:
+            return super().current(kind)
+        raise AssertionError('Unexpected extra process for '+kind)
+    def relay(self,command,flags=None):
+        if command=='verify':
+            assert '--current-routes' in flags
+            self.checks+=1
+            if self.change and self.checks==self.when:self.routes[self.change]['uid']='new-choice'
+        r=super().relay(command,flags)
+        if command=='verify':r['currentRoutes']=copy.deepcopy(self.routes)
+        return r
+
+f=Snapshot()
+r=module.prepare_and_start(f,['--mute-monitors'])
+assert r['ok'] and r['inputPreserved'] and r['alertsPreserved'] and f.checks==3
+assert f.calls.count(('start',['--mute-monitors']))==1 and 'switch' not in f.calls
+for route in ('input','output','system'):
+    f=Snapshot(route)
+    r=module.prepare_and_start(f,[])
+    assert not r['ok'] and ('start',[]) not in f.calls and 'switch' not in f.calls
+    f=Snapshot(route,3)
+    r=module.prepare_and_start(f,[])
+    assert not r['ok'] and r['state']=='unknown' and f.calls.count(('start',[]))==1
+assert module.current_routes({'sourceDefault':True,'currentRoutes':{'input':{}}}) is None
+print('PASS current route snapshots, single Start, manual changes before and after Start')
