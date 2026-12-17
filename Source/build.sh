@@ -30,7 +30,7 @@ python3 "$source_dir/device-profile.py" "$profile" "$build_dir/LocalDevices.hpp"
 umask "$prior_umask"
 xcrun clang++ -std=c++20 -O2 -Wall -Wextra -Werror -fobjc-arc -mmacosx-version-min=14.0 -DRELAY_LOCAL_DEVICES -I"$build_dir" \
   "$source_dir/App.mm" "$source_dir/AudioRelay.mm" "$source_dir/MonitorMute.mm" "$source_dir/FocusriteMonitorControl.mm" "$source_dir/Control.mm" \
-  -framework AppKit -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework ApplicationServices -framework ServiceManagement \
+  -framework AppKit -framework QuartzCore -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework ApplicationServices -framework ServiceManagement \
   -o "$build_dir/ScarlettEPOSRelay"
 cp "$build_dir/ScarlettEPOSRelay" "$app/Contents/MacOS/ScarlettEPOSRelay"
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -81,7 +81,7 @@ for action in write read off read-off invalid; do
 done
 xcrun clang++ -std=c++20 -O2 -Wall -Wextra -Werror -fobjc-arc -mmacosx-version-min=14.0 -DRELAY_CONTROL_TEST \
   "$source_dir/App.mm" "$source_dir/AudioRelay.mm" "$source_dir/MonitorMute.mm" "$source_dir/FocusriteMonitorControl.mm" "$source_dir/Control.mm" \
-  -framework AppKit -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework ApplicationServices -framework ServiceManagement \
+  -framework AppKit -framework QuartzCore -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework ApplicationServices -framework ServiceManagement \
   -o "$build_dir/relay-command-test"
 python3 "$source_dir/command-tests.py" "$build_dir/relay-command-test" "$build_dir/preferences-tests"
 python3 "$source_dir/prepare-source-tests.py"

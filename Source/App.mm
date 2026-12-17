@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreServices/CoreServices.h>
+#include "RelayTheme.hpp"
 #include "AudioRelay.hpp"
 #include "MonitorMute.hpp"
 #include "Control.hpp"
@@ -61,6 +62,7 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
 
 @interface RelayApp : NSObject <NSApplicationDelegate,NSWindowDelegate,NSMenuDelegate> {
     NSWindow *_window;
+    RelayLinkView *_linkView;
     NSStatusItem *_statusItem;
     NSMenu *_statusMenu,*_gainMenu,*_destinationMenu;
     NSMenuItem *_menuDestination;
@@ -200,54 +202,96 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
 - (void)showControls:(id)sender {(void)sender;[NSApp unhideWithoutActivation];[_window makeKeyAndOrderFront:nil];[NSApp activate];}
 - (void)quitFromMenu:(id)sender {[NSApp terminate:sender];}
 - (void)buildWindow {
-    _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,660,780) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
+    _window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,660,792) styleMask:NSWindowStyleMaskFullSizeContentView|NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
     _window.title=[@"Scarlett to Headset Relay · " stringByAppendingString:@RELAY_VERSION];_window.delegate=self;_window.releasedWhenClosed=NO;
+    _window.titlebarAppearsTransparent=YES;
+    _window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    _window.contentView=[[RelayBackdrop alloc] initWithFrame:_window.contentView.bounds];
+    _linkView=[[RelayLinkView alloc] initWithFrame:NSMakeRect(0,0,314,88)];
+    _linkView.translatesAutoresizingMaskIntoConstraints=NO;
+    [_window.contentView addSubview:_linkView];
+    [NSLayoutConstraint activateConstraints:@[
+        [_linkView.widthAnchor constraintEqualToConstant:314],[_linkView.heightAnchor constraintEqualToConstant:88],
+        [_linkView.trailingAnchor constraintEqualToAnchor:_window.contentView.trailingAnchor constant:-28],
+        [_linkView.topAnchor constraintEqualToAnchor:[(NSLayoutGuide*)_window.contentLayoutGuide topAnchor] constant:5]
+    ]];
     NSScreen *screen=nil;for(NSScreen *candidate in NSScreen.screens)if([candidate.localizedName isEqualToString:@"Built-in Retina Display"])screen=candidate;
     if(!screen)screen=NSScreen.mainScreen;
     NSRect frame=_window.frame;frame.origin=NSMakePoint(NSMidX(screen.visibleFrame)-frame.size.width/2,NSMidY(screen.visibleFrame)-frame.size.height/2);[_window setFrame:frame display:NO];
-    NSStackView *stack=[NSStackView stackViewWithViews:@[]];stack.orientation=NSUserInterfaceLayoutOrientationVertical;stack.alignment=NSLayoutAttributeLeading;stack.spacing=12;stack.translatesAutoresizingMaskIntoConstraints=NO;
+    NSStackView *stack=[NSStackView stackViewWithViews:@[]];stack.orientation=NSUserInterfaceLayoutOrientationVertical;stack.alignment=NSLayoutAttributeLeading;stack.spacing=10;stack.translatesAutoresizingMaskIntoConstraints=NO;
     [_window.contentView addSubview:stack];
-    [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:_window.contentView.leadingAnchor constant:28],[stack.trailingAnchor constraintEqualToAnchor:_window.contentView.trailingAnchor constant:-28],[stack.topAnchor constraintEqualToAnchor:_window.contentView.topAnchor constant:26]]];
-    NSTextField *title=[self label:@"Scarlett → EPOS" size:28 weight:NSFontWeightSemibold];[stack addArrangedSubview:title];
-    NSTextField *subtitle=[self label:@"Copy Loopback 1–2 to EPOS" size:13 weight:NSFontWeightRegular];subtitle.textColor=NSColor.secondaryLabelColor;[stack addArrangedSubview:subtitle];
-    _route=[self label:@"Checking devices…" size:15 weight:NSFontWeightMedium];[stack addArrangedSubview:_route];
+    [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:_window.contentView.leadingAnchor constant:28],[stack.trailingAnchor constraintEqualToAnchor:_window.contentView.trailingAnchor constant:-28],[stack.topAnchor constraintEqualToAnchor:[(NSLayoutGuide*)_window.contentLayoutGuide topAnchor] constant:20]]];
+    NSTextField *title=[self label:@"Scarlett → EPOS" size:31 weight:NSFontWeightBold];
+    title.font=[NSFont fontWithDescriptor:[title.font.fontDescriptor fontDescriptorWithDesign:NSFontDescriptorSystemDesignRounded] size:31]?:title.font;
+    title.textColor=RelayTheme::color(0xF8EFE1);[stack addArrangedSubview:title];
+    NSTextField *subtitle=[self label:@"Copy Loopback 1–2 to EPOS" size:13 weight:NSFontWeightRegular];subtitle.textColor=RelayTheme::secondary();[stack addArrangedSubview:subtitle];
+    [stack setCustomSpacing:24 afterView:subtitle];
+    _route=[self label:@"Checking devices…" size:15 weight:NSFontWeightMedium];[stack addArrangedSubview:_route];[_route.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
     _destinationPopup=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];[_destinationPopup addItemsWithTitles:@[@"Bluetooth · EPOS IMPACT 500",@"USB · EPOS BTD 900c"]];_destinationPopup.target=self;_destinationPopup.action=@selector(popupDestination:);_destinationPopup.accessibilityLabel=@"Headset connection";[_destinationPopup selectItemAtIndex:_destination==RelayTarget::usb?1:0];[stack addArrangedSubview:_destinationPopup];
     _headsetStatus=[self label:@"Checking EPOS availability…" size:12 weight:NSFontWeightMedium];[stack addArrangedSubview:_headsetStatus];[_headsetStatus.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
-    _format=[self label:@"" size:12 weight:NSFontWeightRegular];_format.textColor=NSColor.secondaryLabelColor;[stack addArrangedSubview:_format];
-    NSBox *line=[NSBox new];line.boxType=NSBoxSeparator;[stack addArrangedSubview:line];[line.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
-    _status=[self label:_message size:13 weight:NSFontWeightMedium];[stack addArrangedSubview:_status];[_status.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
+    _format=[self label:@"" size:12 weight:NSFontWeightRegular];_format.textColor=RelayTheme::secondary();[stack addArrangedSubview:_format];
+    [self divide:stack];
+    _status=[self label:_message size:15 weight:NSFontWeightSemibold];[stack addArrangedSubview:_status];[_status.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
     NSStackView *buttons=[NSStackView stackViewWithViews:@[]];buttons.spacing=10;
     _startButton=[NSButton buttonWithTitle:@"Start" target:self action:@selector(startClicked:)];_startButton.bezelStyle=NSBezelStyleRounded;_startButton.keyEquivalent=@"\r";
     _stopButton=[NSButton buttonWithTitle:@"Stop" target:self action:@selector(stopClicked:)];_stopButton.bezelStyle=NSBezelStyleRounded;
     _refreshButton=[NSButton buttonWithTitle:@"Refresh devices" target:self action:@selector(refresh:)];_refreshButton.bezelStyle=NSBezelStyleRounded;
     [buttons addArrangedSubview:_startButton];[buttons addArrangedSubview:_stopButton];[buttons addArrangedSubview:_refreshButton];[stack addArrangedSubview:buttons];
-    NSStackView *gainRow=[NSStackView stackViewWithViews:@[[self label:@"Gain" size:13 weight:NSFontWeightMedium]]];gainRow.spacing=16;
-    _gainSlider=[NSSlider sliderWithValue:RelaySettings::gain(_settings,_destination) minValue:RelayGain::minimumDB maxValue:RelayGain::maximumDB target:self action:@selector(gainChanged:)];[_gainSlider.widthAnchor constraintEqualToConstant:350].active=YES;_gainSlider.continuous=YES;_gainSlider.accessibilityLabel=@"Relay gain, -24 to +50 decibels";
+    [self divide:stack];
+    _gainSlider=[NSSlider sliderWithValue:RelaySettings::gain(_settings,_destination) minValue:RelayGain::minimumDB maxValue:RelayGain::maximumDB target:self action:@selector(gainChanged:)];_gainSlider.trackFillColor=RelayTheme::mint();_gainSlider.continuous=YES;_gainSlider.accessibilityLabel=@"Relay gain, -24 to +50 decibels";
     _relay->dsp.targetGain=RelayGain::linear(_gainSlider.doubleValue);
-    _gainValue=[self label:[NSString stringWithFormat:@"%+.1f dB",_gainSlider.doubleValue] size:13 weight:NSFontWeightMedium];[gainRow addArrangedSubview:_gainSlider];[gainRow addArrangedSubview:_gainValue];[stack addArrangedSubview:gainRow];
+    _gainValue=[self label:[NSString stringWithFormat:@"%+.1f dB",_gainSlider.doubleValue] size:13 weight:NSFontWeightMedium];
+    [self addLevel:@"Gain" control:_gainSlider value:_gainValue stack:stack];
     _inputMeter=[self meter];_outputMeter=[self meter];_inputValue=[self label:@"−∞ dBFS" size:12 weight:NSFontWeightRegular];_outputValue=[self label:@"−∞ dBFS" size:12 weight:NSFontWeightRegular];
-    [stack addArrangedSubview:[self meterRow:@"Loopback" meter:_inputMeter value:_inputValue]];[stack addArrangedSubview:[self meterRow:@"EPOS send" meter:_outputMeter value:_outputValue]];
+    _inputMeter.fillColor=RelayTheme::coral();_outputMeter.fillColor=RelayTheme::mint();
+    [self addLevel:@"Loopback" control:_inputMeter value:_inputValue stack:stack];
+    [self addLevel:@"EPOS send" control:_outputMeter value:_outputValue stack:stack];
     _limiterValue=[self label:@"Peak ceiling −2 dBFS · limiter idle" size:12 weight:NSFontWeightRegular];[stack addArrangedSubview:_limiterValue];
-    _queueValue=[self label:@"Meters show audio sent to macOS, not sound heard at the headset" size:12 weight:NSFontWeightRegular];_queueValue.textColor=NSColor.secondaryLabelColor;[stack addArrangedSubview:_queueValue];
-    _muteCheckbox=[NSButton checkboxWithTitle:@"Mute Scarlett monitor outputs while relaying" target:self action:@selector(muteClicked:)];_muteCheckbox.state=_mutePreferred?NSControlStateValueOn:NSControlStateValueOff;[stack addArrangedSubview:_muteCheckbox];
-    _muteHelp=[self label:@"Optional · Focusrite Control + Accessibility access required. An already-muted monitor stays muted." size:12 weight:NSFontWeightRegular];_muteHelp.textColor=NSColor.secondaryLabelColor;[stack addArrangedSubview:_muteHelp];[_muteHelp.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
-    _accessButton=[NSButton buttonWithTitle:@"Accessibility settings" target:self action:@selector(openAccessibility:)];_accessButton.bezelStyle=NSBezelStyleRounded;[stack addArrangedSubview:_accessButton];
-    _loginCheckbox=[NSButton checkboxWithTitle:@"Launch at Login" target:self action:@selector(loginClicked:)];[stack addArrangedSubview:_loginCheckbox];
-    _loginHelp=[self label:@"Login opens this app stopped" size:12 weight:NSFontWeightRegular];_loginHelp.textColor=NSColor.secondaryLabelColor;[stack addArrangedSubview:_loginHelp];
-    _loginSettings=[NSButton buttonWithTitle:@"Login Item settings" target:self action:@selector(openLoginSettings:)];_loginSettings.bezelStyle=NSBezelStyleRounded;[stack addArrangedSubview:_loginSettings];
+    _queueValue=[self label:@"Meters show audio sent to macOS, not sound heard at the headset" size:12 weight:NSFontWeightRegular];_queueValue.textColor=RelayTheme::secondary();[stack addArrangedSubview:_queueValue];
+    [self divide:stack];
+    _muteCheckbox=[NSButton checkboxWithTitle:@"Mute Scarlett monitor outputs while relaying" target:self action:@selector(muteClicked:)];_muteCheckbox.state=_mutePreferred?NSControlStateValueOn:NSControlStateValueOff;
+    _accessButton=[NSButton buttonWithTitle:@"Accessibility settings" target:self action:@selector(openAccessibility:)];_accessButton.bezelStyle=NSBezelStyleRounded;
+    [self addSetting:_muteCheckbox action:_accessButton stack:stack];
+    _muteHelp=[self label:@"Optional · Focusrite Control + Accessibility access required. An already-muted monitor stays muted." size:12 weight:NSFontWeightRegular];_muteHelp.textColor=RelayTheme::secondary();[stack addArrangedSubview:_muteHelp];[_muteHelp.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
+    _loginCheckbox=[NSButton checkboxWithTitle:@"Launch at Login" target:self action:@selector(loginClicked:)];
+    _loginSettings=[NSButton buttonWithTitle:@"Login Item settings" target:self action:@selector(openLoginSettings:)];_loginSettings.bezelStyle=NSBezelStyleRounded;
+    [self addSetting:_loginCheckbox action:_loginSettings stack:stack];
+    _loginHelp=[self label:@"Login opens this app stopped" size:12 weight:NSFontWeightRegular];_loginHelp.textColor=RelayTheme::secondary();[stack addArrangedSubview:_loginHelp];
     [self refreshLogin];
-    NSTextField *help=[self label:@"Manual alternative: Mute only Monitor Outputs 1–2 in Focusrite Control, or turn down the Monitor knob. Leave Loopback running.\n\nStart/Stop controls this app. No device is added to Sound settings or Audio MIDI Setup. System input, default output and app routes stay unchanged." size:12 weight:NSFontWeightRegular];help.textColor=NSColor.secondaryLabelColor;[stack addArrangedSubview:help];[help.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
+    [_loginHelp.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
+    [self divide:stack];
+    NSTextField *help=[self label:@"Manual alternative: Mute only Monitor Outputs 1–2 in Focusrite Control, or turn down the Monitor knob. Leave Loopback running.\n\nStart/Stop controls this app. No device is added to Sound settings or Audio MIDI Setup. System input, default output and app routes stay unchanged." size:12 weight:NSFontWeightRegular];help.textColor=RelayTheme::secondary();[stack addArrangedSubview:help];[help.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
     [self updateControls];
 }
 - (NSTextField*)label:(NSString*)text size:(CGFloat)size weight:(NSFontWeight)weight {
     NSTextField *field=[NSTextField wrappingLabelWithString:text];field.font=[NSFont systemFontOfSize:size weight:weight];field.selectable=YES;return field;
 }
 - (NSLevelIndicator*)meter {
-    NSLevelIndicator *meter=[[NSLevelIndicator alloc] initWithFrame:NSMakeRect(0,0,350,15)];meter.levelIndicatorStyle=NSLevelIndicatorStyleContinuousCapacity;meter.minValue=-60;meter.maxValue=0;meter.warningValue=-6;meter.criticalValue=-2;meter.doubleValue=-60;[meter.widthAnchor constraintEqualToConstant:350].active=YES;return meter;
+    NSLevelIndicator *meter=[[NSLevelIndicator alloc] initWithFrame:NSMakeRect(0,0,350,15)];meter.levelIndicatorStyle=NSLevelIndicatorStyleContinuousCapacity;meter.minValue=-60;meter.maxValue=0;meter.warningValue=-6;meter.criticalValue=-2;meter.doubleValue=-60;meter.warningFillColor=RelayTheme::amber();meter.criticalFillColor=NSColor.systemRedColor;return meter;
 }
-- (NSStackView*)meterRow:(NSString*)name meter:(NSLevelIndicator*)meter value:(NSTextField*)value {
-    NSTextField *label=[self label:name size:12 weight:NSFontWeightMedium];[label.widthAnchor constraintEqualToConstant:65].active=YES;
-    NSStackView *row=[NSStackView stackViewWithViews:@[label,meter,value]];row.spacing=14;row.alignment=NSLayoutAttributeCenterY;return row;
+- (void)divide:(NSStackView*)stack {
+    NSBox *rule=[NSBox new];rule.boxType=NSBoxSeparator;
+    [stack setCustomSpacing:15 afterView:stack.arrangedSubviews.lastObject];
+    [stack addArrangedSubview:rule];[rule.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
+    [stack setCustomSpacing:15 afterView:rule];
+}
+// Leave room beside each setting so permission buttons never push the footer out of view. — GPT-6.3 Astra
+- (void)addSetting:(NSButton*)check action:(NSButton*)action stack:(NSStackView*)stack {
+    NSStackView *row=[NSStackView stackViewWithViews:@[check,action]];
+    row.spacing=16;row.alignment=NSLayoutAttributeCenterY;
+    [row.heightAnchor constraintGreaterThanOrEqualToConstant:24].active=YES;
+    [stack addArrangedSubview:row];
+}
+- (void)addLevel:(NSString*)name control:(NSControl*)control value:(NSTextField*)value stack:(NSStackView*)stack {
+    NSTextField *label=[self label:name size:13 weight:NSFontWeightMedium];
+    [label.widthAnchor constraintEqualToConstant:82].active=YES;
+    value.font=[NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightSemibold];
+    value.alignment=NSTextAlignmentRight;
+    [value.widthAnchor constraintEqualToConstant:90].active=YES;
+    NSStackView *row=[NSStackView stackViewWithViews:@[label,control,value]];
+    row.spacing=12;row.alignment=NSLayoutAttributeCenterY;
+    [control setContentHuggingPriority:NSLayoutPriorityDefaultLow-1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [stack addArrangedSubview:row];[row.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
 }
 - (void)handleDeviceChange:(DeviceChangeEvent)event {
     dispatch_async(_audioQueue,^{
@@ -287,10 +331,17 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
     }
     [self updateControls];
 }
+- (void)showLink:(RelayTheme::Link)link {
+    if(![_linkView showLink:link])return;
+    _status.textColor=link==RelayTheme::Link::attention?RelayTheme::amber():(link==RelayTheme::Link::sending?RelayTheme::mint():NSColor.labelColor);
+}
 - (void)updateControls {
     _status.stringValue=_message?:@"";_startButton.enabled=!_busy&&!_running&&(_fixtureMode||_headsetAvailability.available);_stopButton.enabled=(_running||_relay->dsp.outputPeak.load()>0||_monitor->hasOwnedMute())&&!_busy;_refreshButton.enabled=!_busy&&!_running;_muteCheckbox.enabled=!_busy;_accessButton.hidden=accessibilityTrusted();
     _headsetStatus.stringValue=string(_headsetAvailability.message);
-    _headsetStatus.textColor=_headsetAvailability.available?NSColor.secondaryLabelColor:NSColor.systemOrangeColor;
+    _headsetStatus.textColor=_headsetAvailability.available?RelayTheme::secondary():RelayTheme::amber();
+    BOOL attention=_busy || !_headsetAvailability.available || [_state isEqualToString:@"error"] ||
+        [_state isEqualToString:@"permission_required"] || [_state isEqualToString:@"restoration_required"];
+    [self showLink:attention?RelayTheme::Link::attention:(_running?RelayTheme::Link::sending:RelayTheme::Link::idle)];
     auto auth=inputAuthorization();_startButton.title=auth==AVAuthorizationStatusNotDetermined?@"Allow input access":@"Start";[self updateStatusMenu];
 }
 - (void)refresh:(id)sender {
@@ -577,7 +628,10 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
     float input=_relay->dsp.inputPeak.load(),output=_relay->dsp.outputPeak.load();_inputValue.stringValue=dbLabel(input);_outputValue.stringValue=dbLabel(output);
     // "Waiting for Loopback audio" means delivery stalled. Quiet music and
     // paused players still send frames. Found and fixed by GPT-6.3 Astra.
-    _status.stringValue=_relay->progress()==OutputProgress::starting?@"Starting EPOS output…":(_relay->captureProgress()==OutputProgress::stalled?@"Relaying · waiting for Loopback audio":@"Relaying · EPOS output active");
+    bool starting=_relay->progress()==OutputProgress::starting;
+    bool waiting=!starting && _relay->captureProgress()==OutputProgress::stalled;
+    [self showLink:starting || waiting || _busy || !_headsetAvailability.available?RelayTheme::Link::attention:RelayTheme::Link::sending];
+    _status.stringValue=starting?@"Starting EPOS output…":(waiting?@"Relaying · waiting for Loopback audio":@"Relaying · EPOS output active");
     _inputMeter.doubleValue=input>0?20*log10f(input):-60;_outputMeter.doubleValue=output>0?20*log10f(output):-60;
     _limiterValue.stringValue=[NSString stringWithFormat:@"Peak ceiling −2 dBFS · limiting %.1f dB",_relay->dsp.reductionDB.load()];
     _queueValue.stringValue=[NSString stringWithFormat:@"Sent to macOS · queue %.0f ms · dropouts %llu · full buffers %llu",1000.0*_relay->dsp.queuedFrames.load()/_relay->devices.source.rate,_relay->dsp.underruns.load(),_relay->dsp.overflows.load()];
@@ -585,6 +639,22 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
 - (int)writePreview:(NSString*)path {
     _state=@"stopped";_message=@"Stopped · no audio streams open";_relay=new AudioRelay();_monitor=new MonitorMute();_fixtureMode=true;
     [self buildWindow];[self refresh:nil];
+    // Exercise the real artwork without changing global motion settings or starting a relay. — GPT-6.3 Astra
+    auto animated=[&](){
+        for(CALayer *layer in _linkView.layer.sublayers)if(layer.animationKeys.count)return true;
+        return false;
+    };
+    [_linkView showLink:RelayTheme::Link::sending];
+    [_linkView applyVisibility:YES reduceMotion:NO];if(!animated())return 1;
+    [_linkView applyVisibility:YES reduceMotion:YES];if(animated())return 1;
+    [_linkView applyVisibility:NO reduceMotion:NO];if(animated())return 1;
+    [_window.contentView layoutSubtreeIfNeeded];
+    NSRect gainFrame=[_gainSlider convertRect:_gainSlider.bounds toView:_window.contentView];
+    _accessButton.hidden=NO;_loginSettings.hidden=NO;
+    [_window.contentView layoutSubtreeIfNeeded];
+    if(!NSEqualRects(gainFrame,[_gainSlider convertRect:_gainSlider.bounds toView:_window.contentView]) ||
+       NSMinY(_loginHelp.superview.frame)<0 || ![_window makeFirstResponder:_gainSlider])return 1;
+    [self refreshLogin];
     [_startButton performClick:nil];
     if(![_state isEqualToString:@"error"] || _relay->isRunning.load())return 1;
     _gainSlider.doubleValue=RelayGain::maximumDB;[_gainSlider sendAction:_gainSlider.action to:_gainSlider.target];
