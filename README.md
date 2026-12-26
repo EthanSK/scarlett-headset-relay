@@ -1,6 +1,6 @@
 # [Scarlett to Headset Relay](https://ethansk.github.io/scarlett-headset-relay/)
 
-Hear the same mix on a wireless headset while your Mac keeps sending audio to the Scarlett. This menu bar app copies **Loopback 1–2** to an EPOS headset. Your recording apps keep their audio devices and your microphone stays selected. The relay has no music player controls, saves no audio and adds no virtual device.
+Hear the same mix on a wireless headset while your Mac keeps sending audio to the Scarlett. This menu bar app copies **Loopback 1–2** to an EPOS headset so you can boost quiet audio with Gain. Your recording apps keep their audio devices and your microphone stays selected. The relay has no music player controls, saves no audio and adds no virtual device.
 
 [Try the silent demo](https://ethansk.github.io/scarlett-headset-relay/#demo) · [Ethan’s setup](https://ethansk.github.io/ethan-setup/#scarlett) · [Report an issue](https://github.com/EthanSK/scarlett-headset-relay/issues)
 
@@ -11,6 +11,12 @@ Hear the same mix on a wireless headset while your Mac keeps sending audio to th
 - **Speech** uses a separate [ModMic Wireless on the headset boom](https://ethansk.github.io/ethan-setup/#microphone). You can keep your own microphone. Direct Bluetooth to the IMPACT 500 is an alternative to USB. Each connection remembers its own gain.
 
 Ethan uses [H Chat](https://ethansk.github.io/hello-chat/) for the Headset and Computer commands. His optional output router is private. You can do the same listening switch from the relay menu with the Scarlett selected, without H Chat or a separate router.
+
+## Gain and USB volume
+
+**Gain** changes the copy sent to the headset. Double-click to return to the starting gain. A limiter reduces loud peaks before playback.
+
+**USB volume** adjusts the BTD 900c receiver itself, even when the relay is stopped. It follows the level reported by macOS. Changing gain leaves this level alone. The slider is disabled during a switch, on Bluetooth, or if the receiver is muted or unavailable. Connecting a device never applies a saved volume.
 
 ## Build on Your Mac
 

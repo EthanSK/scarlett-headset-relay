@@ -68,6 +68,9 @@ xcrun clang++ -std=c++20 -O2 -Wall -Wextra -Werror "$source_dir/tests.cpp" -o "$
 xcrun clang++ -std=c++20 -O2 -Wall -Wextra -Werror -fobjc-arc "$source_dir/monitor-tests.mm" \
   -framework AppKit -framework ApplicationServices -o "$build_dir/monitor-tests"
 "$build_dir/monitor-tests"
+xcrun clang++ -std=c++20 -O2 -Wall -Wextra -Werror -fobjc-arc "$source_dir/usb-volume-tests.mm" \
+  -framework AppKit -framework CoreAudio -o "$build_dir/usb-volume-tests"
+"$build_dir/usb-volume-tests"
 xcrun clang++ -std=c++20 -O2 -Wall -Wextra -Werror -fobjc-arc "$source_dir/status-tests.mm" \
   -framework Foundation -framework CoreAudio -o "$build_dir/status-tests"
 "$build_dir/status-tests"

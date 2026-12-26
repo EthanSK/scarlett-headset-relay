@@ -12,6 +12,8 @@
 #include "Preferences.hpp"
 #include "DestinationSwitch.hpp"
 #include "USBConnection.hpp"
+#include "USBVolume.hpp"
+#include "VolumeDiagnostics.hpp"
 #include "AudioNotifications.hpp"
 #include <iostream>
 
@@ -60,6 +62,20 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
     }catch(const std::exception& e) {return @{@"ok":@NO,@"state":@"unavailable",@"streamsOpened":@NO,@"message":string(e.what())};}
 }
 
+// Only gain has an app-defined default. USB volume belongs to the receiver. — GPT-6.3 Astra
+@interface RelayGainSlider : NSSlider
+@end
+@implementation RelayGainSlider
+- (void)mouseDown:(NSEvent*)event {
+    if(self.enabled && event.clickCount==2) {
+        self.doubleValue=RelayGain::initialDB;
+        [self sendAction:self.action to:self.target];
+        return;
+    }
+    [super mouseDown:event];
+}
+@end
+
 @interface RelayApp : NSObject <NSApplicationDelegate,NSWindowDelegate,NSMenuDelegate> {
     NSWindow *_window;
     RelayLinkView *_linkView;
@@ -76,7 +92,14 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
     HeadsetAvailability _headsetAvailability;
     AudioObjectPropertyListenerBlock _deviceListListener;
     AudioDeviceID _watchedHeadset;
-    NSSlider *_gainSlider;
+    NSSlider *_gainSlider,*_usbVolume;
+    NSTextField *_usbValue;
+    AudioObjectPropertyListenerBlock _volumeListener;
+    AudioDeviceID _volumeDevice,_displayedDevice;
+    USBVolume::Hardware _usbHardware;
+    std::optional<USBVolume::State> _volume;
+    bool _volumeDiagnostics;
+    id _wakeCheck;
     NSLevelIndicator *_inputMeter,*_outputMeter;
     NSTimer *_meterTimer;
     dispatch_queue_t _audioQueue;
@@ -96,6 +119,8 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
 - (void)recordFixtureGain;
 - (void)handleDeviceChange:(DeviceChangeEvent)event;
 - (void)refreshHeadsetAvailability;
+- (void)refreshUSBVolume;
+- (void)watchUSBVolume:(AudioDeviceID)device;
 - (int)writePreview:(NSString*)path;
 - (NSDictionary*)status;
 - (void)handleCommand:(NSDictionary*)request reply:(CommandReply)reply;
@@ -138,7 +163,19 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
         _message=@"Another relay instance is open, or its private command socket is unavailable.";
         [NSApp terminate:nil];return;
     }
+    _volumeListener=deferredAudioNotification(^{[weakSelf refreshUSBVolume];});
     [self buildWindow];[self buildStatusItem];[self refreshHeadsetAvailability];[self refresh:nil];
+    if(NSDictionary *check=VolumeDiagnostics::current()) {
+        _volumeDiagnostics=true;
+        VolumeDiagnostics::record(@"launch",_volume?@(_volume->percent()):nil);
+        const auto expiry=[check[@"installed"] doubleValue]+10800;
+        dispatch_block_t cleanup=^{
+            RelayApp *owner=weakSelf;
+            if(owner)owner->_volumeDiagnostics=VolumeDiagnostics::current()!=nil;
+        };
+        dispatch_after(dispatch_walltime(nullptr,(int64_t)((expiry-NSDate.date.timeIntervalSince1970)*NSEC_PER_SEC)+NSEC_PER_SEC),dispatch_get_main_queue(),cleanup);
+        _wakeCheck=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*){cleanup();}];
+    }
     _deviceListListener=deferredAudioNotification(^{[weakSelf refreshHeadsetAvailability];});
     auto listAddress=address(kAudioHardwarePropertyDevices);
     AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject,&listAddress,audioNotificationQueue(),_deviceListListener);
@@ -218,14 +255,14 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
     NSScreen *screen=nil;for(NSScreen *candidate in NSScreen.screens)if([candidate.localizedName isEqualToString:@"Built-in Retina Display"])screen=candidate;
     if(!screen)screen=NSScreen.mainScreen;
     NSRect frame=_window.frame;frame.origin=NSMakePoint(NSMidX(screen.visibleFrame)-frame.size.width/2,NSMidY(screen.visibleFrame)-frame.size.height/2);[_window setFrame:frame display:NO];
-    NSStackView *stack=[NSStackView stackViewWithViews:@[]];stack.orientation=NSUserInterfaceLayoutOrientationVertical;stack.alignment=NSLayoutAttributeLeading;stack.spacing=10;stack.translatesAutoresizingMaskIntoConstraints=NO;
+    NSStackView *stack=[NSStackView stackViewWithViews:@[]];stack.orientation=NSUserInterfaceLayoutOrientationVertical;stack.alignment=NSLayoutAttributeLeading;stack.spacing=8;stack.translatesAutoresizingMaskIntoConstraints=NO;
     [_window.contentView addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:_window.contentView.leadingAnchor constant:28],[stack.trailingAnchor constraintEqualToAnchor:_window.contentView.trailingAnchor constant:-28],[stack.topAnchor constraintEqualToAnchor:[(NSLayoutGuide*)_window.contentLayoutGuide topAnchor] constant:20]]];
     NSTextField *title=[self label:@"Scarlett → EPOS" size:31 weight:NSFontWeightBold];
     title.font=[NSFont fontWithDescriptor:[title.font.fontDescriptor fontDescriptorWithDesign:NSFontDescriptorSystemDesignRounded] size:31]?:title.font;
     title.textColor=RelayTheme::color(0xF8EFE1);[stack addArrangedSubview:title];
-    NSTextField *subtitle=[self label:@"Copy Loopback 1–2 to EPOS" size:13 weight:NSFontWeightRegular];subtitle.textColor=RelayTheme::secondary();[stack addArrangedSubview:subtitle];
-    [stack setCustomSpacing:24 afterView:subtitle];
+    NSTextField *subtitle=[self label:@"Boost quiet audio on your headset" size:13 weight:NSFontWeightRegular];subtitle.textColor=RelayTheme::secondary();[stack addArrangedSubview:subtitle];
+    [stack setCustomSpacing:20 afterView:subtitle];
     _route=[self label:@"Checking devices…" size:15 weight:NSFontWeightMedium];[stack addArrangedSubview:_route];[_route.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
     _destinationPopup=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];[_destinationPopup addItemsWithTitles:@[@"Bluetooth · EPOS IMPACT 500",@"USB · EPOS BTD 900c"]];_destinationPopup.target=self;_destinationPopup.action=@selector(popupDestination:);_destinationPopup.accessibilityLabel=@"Headset connection";[_destinationPopup selectItemAtIndex:_destination==RelayTarget::usb?1:0];[stack addArrangedSubview:_destinationPopup];
     _headsetStatus=[self label:@"Checking EPOS availability…" size:12 weight:NSFontWeightMedium];[stack addArrangedSubview:_headsetStatus];[_headsetStatus.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
@@ -238,10 +275,20 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
     _refreshButton=[NSButton buttonWithTitle:@"Refresh devices" target:self action:@selector(refresh:)];_refreshButton.bezelStyle=NSBezelStyleRounded;
     [buttons addArrangedSubview:_startButton];[buttons addArrangedSubview:_stopButton];[buttons addArrangedSubview:_refreshButton];[stack addArrangedSubview:buttons];
     [self divide:stack];
-    _gainSlider=[NSSlider sliderWithValue:RelaySettings::gain(_settings,_destination) minValue:RelayGain::minimumDB maxValue:RelayGain::maximumDB target:self action:@selector(gainChanged:)];_gainSlider.trackFillColor=RelayTheme::mint();_gainSlider.continuous=YES;_gainSlider.accessibilityLabel=@"Relay gain, -24 to +50 decibels";
+    _gainSlider=[RelayGainSlider sliderWithValue:RelaySettings::gain(_settings,_destination) minValue:RelayGain::minimumDB maxValue:RelayGain::maximumDB target:self action:@selector(gainChanged:)];_gainSlider.trackFillColor=RelayTheme::mint();_gainSlider.continuous=YES;_gainSlider.accessibilityLabel=@"Relay gain, -24 to +50 decibels";
     _relay->dsp.targetGain=RelayGain::linear(_gainSlider.doubleValue);
     _gainValue=[self label:[NSString stringWithFormat:@"%+.1f dB",_gainSlider.doubleValue] size:13 weight:NSFontWeightMedium];
     [self addLevel:@"Gain" control:_gainSlider value:_gainValue stack:stack];
+    _gainSlider.toolTip=[NSString stringWithFormat:@"Boost or lower the copy sent to EPOS. Double-click to reset to %.0f dB.",RelayGain::initialDB];
+    _usbVolume=[NSSlider sliderWithValue:0 minValue:0 maxValue:100 target:self action:@selector(usbVolumeChanged:)];
+    _usbVolume.enabled=NO;_usbVolume.continuous=YES;_usbVolume.trackFillColor=RelayTheme::color(0x98C8FF);
+    _usbVolume.accessibilityLabel=@"EPOS USB volume, percent";
+    _usbValue=[self label:@"—" size:13 weight:NSFontWeightMedium];
+    [self addLevel:@"USB volume" control:_usbVolume value:_usbValue stack:stack];
+    NSTextField *levels=[self label:@"Gain boosts the audio sent to EPOS. USB volume sets the receiver’s own level." size:12 weight:NSFontWeightRegular];
+    levels.textColor=RelayTheme::secondary();[stack addArrangedSubview:levels];
+    [levels.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
+    [stack setCustomSpacing:14 afterView:levels];
     _inputMeter=[self meter];_outputMeter=[self meter];_inputValue=[self label:@"−∞ dBFS" size:12 weight:NSFontWeightRegular];_outputValue=[self label:@"−∞ dBFS" size:12 weight:NSFontWeightRegular];
     _inputMeter.fillColor=RelayTheme::coral();_outputMeter.fillColor=RelayTheme::mint();
     [self addLevel:@"Loopback" control:_inputMeter value:_inputValue stack:stack];
@@ -257,10 +304,17 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
     _loginSettings=[NSButton buttonWithTitle:@"Login Item settings" target:self action:@selector(openLoginSettings:)];_loginSettings.bezelStyle=NSBezelStyleRounded;
     [self addSetting:_loginCheckbox action:_loginSettings stack:stack];
     _loginHelp=[self label:@"Login opens this app stopped" size:12 weight:NSFontWeightRegular];_loginHelp.textColor=RelayTheme::secondary();[stack addArrangedSubview:_loginHelp];
+    _destinationPopup.toolTip=@"Choose the headset connection. Each connection remembers its own gain.";
+    _muteCheckbox.toolTip=@"Silence the desk speakers while the headset plays. Keep Scarlett Loopback running.";
+    _accessButton.toolTip=@"Allow the relay to mute the speakers in Focusrite Control.";
+    _loginCheckbox.toolTip=@"Open the relay in the menu bar at login. Audio stays off until you start it.";
+    _loginSettings.toolTip=@"Allow the relay to open at login in System Settings.";
+    _inputMeter.toolTip=@"Audio from Scarlett Loopback before gain.";
+    _outputMeter.toolTip=@"Audio after gain and limiting, before the headset volume control.";
     [self refreshLogin];
     [_loginHelp.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
     [self divide:stack];
-    NSTextField *help=[self label:@"Manual alternative: Mute only Monitor Outputs 1–2 in Focusrite Control, or turn down the Monitor knob. Leave Loopback running.\n\nStart/Stop controls this app. No device is added to Sound settings or Audio MIDI Setup. System input, default output and app routes stay unchanged." size:12 weight:NSFontWeightRegular];help.textColor=RelayTheme::secondary();[stack addArrangedSubview:help];[help.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
+    NSTextField *help=[self label:@"To mute speakers manually, mute Monitor Outputs 1–2 in Focusrite Control or turn down the Monitor knob. Leave Loopback running.\n\nThe relay copies Scarlett Loopback to your headset. Your Mac keeps its output, microphone and app routing. No extra audio device is added." size:12 weight:NSFontWeightRegular];help.textColor=RelayTheme::secondary();[stack addArrangedSubview:help];[help.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
     [self updateControls];
 }
 - (NSTextField*)label:(NSString*)text size:(CGFloat)size weight:(NSFontWeight)weight {
@@ -284,7 +338,7 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
 }
 - (void)addLevel:(NSString*)name control:(NSControl*)control value:(NSTextField*)value stack:(NSStackView*)stack {
     NSTextField *label=[self label:name size:13 weight:NSFontWeightMedium];
-    [label.widthAnchor constraintEqualToConstant:82].active=YES;
+    [label.widthAnchor constraintEqualToConstant:93].active=YES;
     value.font=[NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightSemibold];
     value.alignment=NSTextAlignmentRight;
     [value.widthAnchor constraintEqualToConstant:90].active=YES;
@@ -329,7 +383,48 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
         }
         _watchedHeadset=_headsetAvailability.device;
     }
+    [self watchUSBVolume:_destination==RelayTarget::usb && _headsetAvailability.available?_headsetAvailability.device:0];
     [self updateControls];
+}
+// Reuse the relay's validated destination. A volume notification only refreshes
+// this control, never the stream graph or the saved Gain. — GPT-6.3 Astra
+- (void)watchUSBVolume:(AudioDeviceID)device {
+    if(!_volumeListener || device==_volumeDevice)return;
+    for(const auto& property:USBVolume::signals) {
+        if(_volumeDevice)AudioObjectRemovePropertyListenerBlock(_volumeDevice,&property,audioNotificationQueue(),_volumeListener);
+        if(device)AudioObjectAddPropertyListenerBlock(device,&property,audioNotificationQueue(),_volumeListener);
+    }
+    _volumeDevice=device;
+}
+- (void)refreshUSBVolume {
+    if(!_fixtureMode)_volume=USBVolume::read(_usbHardware,_destination,_headsetAvailability);
+    const bool usb=_destination==RelayTarget::usb;
+    const bool available=usb && _headsetAvailability.available && _volume.has_value();
+    _displayedDevice=available?_headsetAvailability.device:0;
+    _usbVolume.enabled=available && !_busy && !_volume->muted;
+    _usbVolume.doubleValue=available?_volume->percent():0;
+    _usbValue.stringValue=!usb?@"USB only":!available?@"Unavailable":_volume->muted?@"Muted":[NSString stringWithFormat:@"%d%%",_volume->percent()];
+    _usbVolume.toolTip=!usb?@"Choose USB to adjust the receiver’s volume.":_busy?@"Wait for the audio change to finish.":
+        !available?@"Connect the EPOS USB receiver and refresh devices.":_volume->muted?@"Unmute the USB receiver to adjust its volume.":
+        @"Adjust the EPOS USB receiver’s output even when the relay is stopped. Gain stays the same.";
+    _usbVolume.accessibilityHelp=_usbVolume.toolTip;
+}
+- (void)usbVolumeChanged:(NSSlider*)sender {
+    const double requested=sender.doubleValue;
+    bool accepted=false;
+    if(sender==_usbVolume && sender.enabled) {
+        if(_fixtureMode) {
+            if(_volume && _destination==RelayTarget::usb && !_busy){_volume->scalar=Float32(requested/100);accepted=true;}
+        } else {
+            accepted=USBVolume::set(_usbHardware,_destination,_headsetAvailability,_displayedDevice,_busy,requested);
+        }
+    }
+    [self refreshUSBVolume];
+    if(!accepted && _usbVolume.enabled){
+        _usbValue.stringValue=@"Failed";
+        _usbVolume.toolTip=@"The receiver didn’t accept the change. The slider shows the volume reported by macOS.";
+    }
+    if(_volumeDiagnostics)VolumeDiagnostics::record(accepted?@"submitted":@"refused",_volume?@(_volume->percent()):nil);
 }
 - (void)showLink:(RelayTheme::Link)link {
     if(![_linkView showLink:link])return;
@@ -337,6 +432,10 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
 }
 - (void)updateControls {
     _status.stringValue=_message?:@"";_startButton.enabled=!_busy&&!_running&&(_fixtureMode||_headsetAvailability.available);_stopButton.enabled=(_running||_relay->dsp.outputPeak.load()>0||_monitor->hasOwnedMute())&&!_busy;_refreshButton.enabled=!_busy&&!_running;_muteCheckbox.enabled=!_busy;_accessButton.hidden=accessibilityTrusted();
+    _startButton.toolTip=_busy?@"Wait for the audio change to finish.":_running?@"Audio is already going to EPOS.":!_headsetAvailability.available?string(_headsetAvailability.message):@"Send a copy of Scarlett Loopback to the headset.";
+    _stopButton.toolTip=_busy?@"Wait for the audio change to finish.":_stopButton.enabled?@"Stop sending audio to EPOS and undo any speaker mute applied by the relay.":@"The relay is already stopped.";
+    _refreshButton.toolTip=_running?@"Stop the relay before checking for devices again.":_busy?@"Wait for the audio change to finish.":@"Check the connected Scarlett and EPOS devices again.";
+    [self refreshUSBVolume];
     _headsetStatus.stringValue=string(_headsetAvailability.message);
     _headsetStatus.textColor=_headsetAvailability.available?RelayTheme::secondary():RelayTheme::amber();
     BOOL attention=_busy || !_headsetAvailability.available || [_state isEqualToString:@"error"] ||
@@ -380,6 +479,9 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
 - (void)stopClicked:(id)sender {(void)sender;[self stopWithMessage:@"Stopped · no audio streams open" reply:nil];}
 - (NSDictionary*)status {
     NSMutableDictionary *result=[@{@"ok":@YES,@"inputAccess":@(inputAuthorization()==AVAuthorizationStatusAuthorized),@"accessibilityAccess":@(accessibilityTrusted()),@"state":_state?:@"stopped",@"running":@(_running),@"busy":@(_busy),@"muteMonitors":@(_running&&_muteRequested),@"ownsMonitorMute":@(_monitor->hasOwnedMute()),@"message":_message?:@"",@"source":@"Scarlett 18i8 USB · Loopback 1–2",@"destination":string(targetName(_destination)),@"preferredDestination":string(targetKey(RelaySettings::destination(_settings))),@"activeDestination":_running?string(targetKey(_destination)):NSNull.null,@"selectedDestination":string(targetKey(_destination)),@"targetOutputUID":string(targetUID(_destination)),@"targetTransport":string(targetTransport(_destination)),@"gainDB":@(_gainSlider.doubleValue),@"inputPeakDBFS":@(_relay->dsp.inputPeak.load()>0?20*log10f(_relay->dsp.inputPeak.load()):-120),@"outputPeakDBFS":@(_relay->dsp.outputPeak.load()>0?20*log10f(_relay->dsp.outputPeak.load()):-120),@"underruns":@(_relay->dsp.underruns.load()),@"overflows":@(_relay->dsp.overflows.load()),@"menuBar":@(_statusItem!=nil),@"dockVisible":@(NSApp.activationPolicy==NSApplicationActivationPolicyRegular),@"controlsVisible":@(_window.visible),@"launchAtLogin":appLoginState(),@"version":@RELAY_VERSION} mutableCopy];
+    result[@"usbVolumePercent"]=_displayedDevice && _volume?@(_volume->percent()):NSNull.null;
+    result[@"usbVolumeAdjustable"]=@(_usbVolume.enabled);
+    result[@"usbVolumeMuted"]=_displayedDevice && _volume?@(_volume->muted):NSNull.null;
     result[@"lastAction"]=_lastAction?:NSNull.null;
     result[@"monitorRestoration"]=string(_monitor->restorationStatus());
     result[@"lastDeviceEvent"]=_lastDeviceEvent?:NSNull.null;result[@"ignoredDeviceEvents"]=@(_ignoredDeviceEvents);result[@"requiredDeviceChanges"]=@(_requiredDeviceChanges);
@@ -638,7 +740,20 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
 }
 - (int)writePreview:(NSString*)path {
     _state=@"stopped";_message=@"Stopped · no audio streams open";_relay=new AudioRelay();_monitor=new MonitorMute();_fixtureMode=true;
+    _destination=RelayTarget::usb;_volume=USBVolume::State{0.65f,false};
     [self buildWindow];[self refresh:nil];
+    const auto gain=_relay->dsp.targetGain.load();
+    if(!_usbVolume.enabled || _usbVolume.doubleValue!=65 || ![_usbVolume isContinuous])return 1;
+    _usbVolume.doubleValue=42;[_usbVolume sendAction:_usbVolume.action to:_usbVolume.target];
+    if([[self status][@"usbVolumePercent"] intValue]!=42 || gain!=_relay->dsp.targetGain.load())return 1;
+    _volume->scalar=0.76f;[self refreshUSBVolume];if(_usbVolume.doubleValue!=76)return 1;
+    _busy=true;[self updateControls];if(_usbVolume.enabled)return 1;
+    _busy=false;_destination=RelayTarget::bluetooth;[self updateControls];if(_usbVolume.enabled)return 1;
+    _destination=RelayTarget::usb;_volume->muted=true;[self updateControls];if(_usbVolume.enabled)return 1;
+    _volume->muted=false;[self updateControls];
+    for(NSControl *control in @[_gainSlider,_usbVolume,_inputMeter,_outputMeter,_startButton,
+        _stopButton,_refreshButton,_destinationPopup,_loginCheckbox,_muteCheckbox,_accessButton,_loginSettings])
+        if(!control.toolTip.length)return 1;
     // Exercise the real artwork without changing global motion settings or starting a relay. — GPT-6.3 Astra
     auto animated=[&](){
         for(CALayer *layer in _linkView.layer.sublayers)if(layer.animationKeys.count)return true;
@@ -663,6 +778,12 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
     [self handleCommand:@{@"command":@"gain",@"gainDB":@50} reply:^(NSDictionary *result){gainAccepted=[result[@"ok"] boolValue];}];
     [self handleCommand:@{@"command":@"gain",@"gainDB":@51} reply:^(NSDictionary *result){gainRejected=![result[@"ok"] boolValue];}];
     if(!gainAccepted || !gainRejected || _gainSlider.doubleValue!=RelayGain::maximumDB)return 1;
+    if(![_gainSlider isKindOfClass:RelayGainSlider.class])return 1;
+    NSEvent *reset=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSZeroPoint
+        modifierFlags:0 timestamp:0 windowNumber:_window.windowNumber context:nil eventNumber:1 clickCount:2 pressure:1];
+    [_gainSlider mouseDown:reset];
+    if(_gainSlider.doubleValue!=RelayGain::initialDB ||
+       fabs(_relay->dsp.targetGain.load()-RelayGain::initialLinear)>0.001 || _usbVolume.doubleValue!=76)return 1;
     _running=true;_fixtureAXState=1;
     __block bool denied=false,unavailable=false;
     [self setMonitorMute:true reply:^(NSDictionary *result){denied=![result[@"ok"] boolValue];}];
@@ -672,14 +793,14 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
     _fixtureAXState=0;[self updateControls];[self setMonitorMute:true reply:nil];
     if(!_muteRequested || !_running || _relay->isRunning.load())return 1;
     [_muteCheckbox performClick:nil];if(_muteRequested || !_running)return 1;
-    _running=false;_gainSlider.doubleValue=RelayGain::initialDB;[self gainChanged:nil];[self refresh:nil];
+    _running=false;_state=@"stopped";_message=@"Stopped · no audio streams open";[self refresh:nil];
     [_window.contentView layoutSubtreeIfNeeded];
     NSBitmapImageRep *image=[_window.contentView bitmapImageRepForCachingDisplayInRect:_window.contentView.bounds];
     [_window.contentView cacheDisplayInRect:_window.contentView.bounds toBitmapImageRep:image];
     NSData *png=[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     bool saved=[png writeToFile:path atomically:YES];
     delete _relay;_relay=nullptr;delete _monitor;_monitor=nullptr;
-    std::cout<<"PASS native Start failure, gain range and commands, running mute toggle, permission-denied/unavailable fixtures; no audio streams opened\n";
+    std::cout<<"PASS native USB slider and gain independence, gain reset, tooltips, Start failure, commands and mute safety. No audio streams opened\n";
     return saved?0:1;
 }
 // Closing Controls hides only its window; the menu bar and active relay remain available. — GPT-6.1 Sol
@@ -702,6 +823,8 @@ static NSDictionary *verification(bool fromApp=false,RelayTarget target=RelaySet
             AudioObjectRemovePropertyListenerBlock(_watchedHeadset,&property,audioNotificationQueue(),_deviceListListener);
         }
     }
+    [self watchUSBVolume:0];
+    if(_wakeCheck)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:_wakeCheck];
     if(_statusItem)[NSStatusBar.systemStatusBar removeStatusItem:_statusItem];_control->stop();delete _control;delete _relay;delete _monitor;}
 @end
 
